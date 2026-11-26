@@ -39,3 +39,14 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+/modules/hand-landmarker/android/.gradle/
+/modules/hand-landmarker/android/build/
+
+# Local landmark datasets and generated training artifacts
+/ml/data/raw/
+/ml/artifacts/
+
+# Python environments and bytecode
+.venv/
+__pycache__/
+*.py[cod]
