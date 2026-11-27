@@ -384,7 +384,11 @@ final class HandLandmarkerCameraView: ExpoView, AVCaptureVideoDataOutputSampleBu
       self.onLandmarks([
         "timestampMs": timestampInMilliseconds,
         "isHandPresent": !detectedHands.isEmpty,
-        "hands": detectedHands
+        "hands": detectedHands,
+        "frameWidth": pendingFrame.width,
+        "frameHeight": pendingFrame.height,
+        "cameraRotationDegrees": NSNull(),
+        "cameraFacing": self.facing
       ])
     }
   }

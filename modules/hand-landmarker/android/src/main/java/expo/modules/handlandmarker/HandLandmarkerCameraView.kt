@@ -4,8 +4,10 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.PixelFormat
 import android.graphics.PointF
-import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.widget.FrameLayout
 import androidx.camera.core.CameraSelector
@@ -17,7 +19,8 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
-import com.google.mediapipe.framework.image.MediaImageBuilder
+import com.google.mediapipe.framework.image.ByteBufferImageBuilder
+import com.google.mediapipe.framework.image.MPImage
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
@@ -26,15 +29,18 @@ import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class HandLandmarkerCameraView(
   context: Context,
   appContext: AppContext,
 ) : ExpoView(context, appContext) {
   private val mainExecutor = ContextCompat.getMainExecutor(context)
+  private val mainHandler = Handler(Looper.getMainLooper())
   private val cameraContainer = FrameLayout(context)
   private val previewView = PreviewView(context).apply {
     scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -42,6 +48,21 @@ class HandLandmarkerCameraView(
   }
   private val landmarkOverlay = HandLandmarkOverlay(context)
   private val pendingLock = Any()
+  private val detectorLock = Any()
+  private val reportedErrors = mutableSetOf<String>()
+
+  private data class PendingInference(
+    val sessionGeneration: Int,
+    val image: ImageProxy,
+    val input: MPImage,
+    val timestampMs: Long,
+    val width: Int,
+    val height: Int,
+    val rotationDegrees: Int,
+  )
+
+  private var pendingInference: PendingInference? = null
+  private var pendingTimeout: Runnable? = null
 
   override val shouldUseAndroidLayout = true
 
@@ -55,11 +76,9 @@ class HandLandmarkerCameraView(
   private var cameraProvider: ProcessCameraProvider? = null
   private var boundUseCases: Array<UseCase> = emptyArray()
   private var analysisUseCase: ImageAnalysis? = null
-  private var pendingImage: ImageProxy? = null
-  private var pendingGeneration = -1
-  private var detectionInFlight = false
-  private var lastSubmittedAtMs = 0L
+  @Volatile private var lastSubmittedAtMs = 0L
   @Volatile private var generation = 0
+  @Volatile private var timedOutGeneration = -1
   private var cameraStarting = false
 
   @Volatile var isActive = false
@@ -148,12 +167,20 @@ class HandLandmarkerCameraView(
     if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) !=
       PackageManager.PERMISSION_GRANTED
     ) {
-      emitError("Camera permission is not granted.")
+      emitError(
+        "CAMERA_ERROR",
+        "Camera permission is not granted.",
+      )
       return
     }
 
     val nextGeneration = ++generation
     cameraStarting = true
+    timedOutGeneration = -1
+    lastSubmittedAtMs = 0L
+    synchronized(reportedErrors) {
+      reportedErrors.clear()
+    }
     ensureExecutors()
     detectorExecutor?.execute {
       val createdLandmarker = try {
@@ -162,8 +189,10 @@ class HandLandmarkerCameraView(
         mainExecutor.execute {
           if (generation == nextGeneration && isActive) {
             emitError(
-              "Unable to initialize MediaPipe Hand Landmarker: ${error.message}",
+              "MEDIAPIPE_INITIALIZATION_ERROR",
+              "Unable to initialize the on-device hand detector.",
               "landmarker",
+              error,
             )
           }
         }
@@ -177,7 +206,7 @@ class HandLandmarkerCameraView(
           !isAttachedToWindow
         ) {
           if (createdLandmarker != null) {
-            detectorExecutor?.execute { createdLandmarker.close() }
+            closeLandmarkerAsync(createdLandmarker)
           }
           return@execute
         }
@@ -200,15 +229,17 @@ class HandLandmarkerCameraView(
       .setMinHandDetectionConfidence(MIN_CONFIDENCE)
       .setMinHandPresenceConfidence(MIN_CONFIDENCE)
       .setMinTrackingConfidence(MIN_CONFIDENCE)
-      .setResultListener { result, image ->
-        handleResult(sessionGeneration, result, image.width, image.height)
+      .setResultListener { result, _ ->
+        handleResult(sessionGeneration, result)
       }
       .setErrorListener { error ->
-        releasePendingImage(sessionGeneration)
+        releasePendingInference(sessionGeneration)
         if (generation == sessionGeneration && isActive) {
           emitError(
-            "MediaPipe detection failed: ${error.message ?: "unknown error"}",
+            "INFERENCE_ERROR",
+            "Unable to process the camera frame.",
             "landmarker",
+            error,
           )
         }
       }
@@ -240,7 +271,11 @@ class HandLandmarkerCameraView(
     val lifecycleOwner = appContext.currentActivity as? LifecycleOwner
     if (lifecycleOwner == null) {
       cameraStarting = false
-      emitError("Unable to access the Android camera lifecycle.", "camera")
+      emitError(
+        "CAMERA_ERROR",
+        "Unable to access the Android camera lifecycle.",
+        "camera",
+      )
       return
     }
 
@@ -254,6 +289,7 @@ class HandLandmarkerCameraView(
           setSurfaceProvider(previewView.surfaceProvider)
         }
         val analysis = ImageAnalysis.Builder()
+          .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
           .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
           .build()
         val selector = CameraSelector.Builder()
@@ -282,73 +318,273 @@ class HandLandmarkerCameraView(
       } catch (error: Exception) {
         cameraStarting = false
         emitError(
-          "Unable to start the camera: ${error.message ?: error.javaClass.simpleName}",
+          "CAMERA_ERROR",
+          "Unable to start the device camera.",
           "camera",
+          error,
         )
       }
     }, mainExecutor)
   }
 
   private fun analyzeFrame(sessionGeneration: Int, image: ImageProxy) {
-    val now = SystemClock.elapsedRealtime()
-    if (
-      generation != sessionGeneration ||
-      !isActive ||
-      now - lastSubmittedAtMs < processingIntervalMs
-    ) {
-      image.close()
+    if (generation != sessionGeneration || !isActive) {
+      closeImageProxy(image)
+      return
+    }
+
+    if (timedOutGeneration == sessionGeneration) {
+      closeImageProxy(image)
+      return
+    }
+
+    val timestampNs = image.imageInfo.timestamp
+    val timestampMs = TimeUnit.NANOSECONDS.toMillis(timestampNs)
+    if (timestampNs <= 0L || timestampMs <= 0L) {
+      closeImageProxy(image)
+      emitError(
+        "INVALID_FRAME",
+        "The camera supplied a frame without a valid timestamp.",
+        "landmarker",
+      )
+      return
+    }
+
+    if (timestampMs - lastSubmittedAtMs < processingIntervalMs) {
+      closeImageProxy(image)
+      return
+    }
+
+    val available = synchronized(pendingLock) {
+      generation == sessionGeneration &&
+        isActive &&
+        timedOutGeneration != sessionGeneration &&
+        pendingInference == null
+    }
+    if (!available) {
+      closeImageProxy(image)
       return
     }
 
     val activeLandmarker = landmarker
     if (activeLandmarker == null) {
-      image.close()
+      closeImageProxy(image)
       return
     }
 
-    val hasClaimedFrame = synchronized(pendingLock) {
-      if (detectionInFlight) {
+    val input = try {
+      createRgbaInput(image)
+    } catch (error: InvalidImageFormatException) {
+      closeImageProxy(image)
+      emitError(
+        "INVALID_IMAGE_FORMAT",
+        error.message ?: "Camera frames must be RGBA_8888.",
+        "landmarker",
+        error,
+      )
+      return
+    } catch (error: Exception) {
+      closeImageProxy(image)
+      emitError(
+        "INVALID_FRAME",
+        error.message ?: "The camera supplied an invalid image frame.",
+        "landmarker",
+        error,
+      )
+      return
+    }
+
+    val rotationDegrees = image.imageInfo.rotationDegrees
+    if (
+      rotationDegrees != 0 &&
+      rotationDegrees != 90 &&
+      rotationDegrees != 180 &&
+      rotationDegrees != 270
+    ) {
+      input.close()
+      closeImageProxy(image)
+      emitError(
+        "INVALID_FRAME",
+        "The camera supplied an unsupported image rotation.",
+        "landmarker",
+      )
+      return
+    }
+
+    val pending = PendingInference(
+      sessionGeneration = sessionGeneration,
+      image = image,
+      input = input,
+      timestampMs = timestampMs,
+      width = image.cropRect.width(),
+      height = image.cropRect.height(),
+      rotationDegrees = rotationDegrees,
+    )
+    val claimed = synchronized(pendingLock) {
+      if (
+        generation != sessionGeneration ||
+        !isActive ||
+        timedOutGeneration == sessionGeneration ||
+        pendingInference != null
+      ) {
         false
       } else {
-        detectionInFlight = true
-        pendingImage = image
-        pendingGeneration = sessionGeneration
-        lastSubmittedAtMs = now
+        pendingInference = pending
+        lastSubmittedAtMs = timestampMs
+        val timeout = Runnable { handleDetectionTimeout(sessionGeneration) }
+        pendingTimeout = timeout
+        mainHandler.postDelayed(timeout, DETECTION_TIMEOUT_MS)
         true
       }
     }
-    if (!hasClaimedFrame) {
-      image.close()
+    if (!claimed) {
+      input.close()
+      closeImageProxy(image)
       return
     }
 
     try {
-      val mediaImage = image.image
-        ?: throw IllegalStateException("Camera returned an empty image.")
-      val input = MediaImageBuilder(mediaImage).build()
       val processingOptions = ImageProcessingOptions.builder()
-        .setRotationDegrees(image.imageInfo.rotationDegrees)
+        .setRotationDegrees(rotationDegrees)
         .build()
-      activeLandmarker.detectAsync(input, processingOptions, now)
+      val submitted = synchronized(detectorLock) {
+        if (
+          generation != sessionGeneration ||
+          !isActive ||
+          landmarker !== activeLandmarker
+        ) {
+          false
+        } else {
+          activeLandmarker.detectAsync(input, processingOptions, timestampMs)
+          true
+        }
+      }
+      if (!submitted) {
+        releasePendingInference(sessionGeneration)
+      }
     } catch (error: Exception) {
-      releasePendingImage(sessionGeneration)
+      releasePendingInference(sessionGeneration)
       if (generation == sessionGeneration && isActive) {
-        emitError("Unable to process a camera frame: ${error.message}", "landmarker")
+        emitError(
+          "INFERENCE_ERROR",
+          "Unable to process the camera frame.",
+          "landmarker",
+          error,
+        )
       }
     }
+  }
+
+  private fun createRgbaInput(image: ImageProxy): MPImage {
+    val width = image.width
+    val height = image.height
+    if (image.format != PixelFormat.RGBA_8888) {
+      throw InvalidImageFormatException(
+        "CameraX supplied format ${image.format}; expected RGBA_8888 (${PixelFormat.RGBA_8888}).",
+      )
+    }
+    if (width <= 0 || height <= 0) {
+      throw IllegalArgumentException("The camera supplied an empty image.")
+    }
+
+    val crop = image.cropRect
+    if (
+      crop.left < 0 ||
+      crop.top < 0 ||
+      crop.right > width ||
+      crop.bottom > height ||
+      crop.width() <= 0 ||
+      crop.height() <= 0
+    ) {
+      throw IllegalArgumentException("The camera supplied an invalid crop rectangle.")
+    }
+
+    val planes = image.planes
+    if (planes.size != 1) {
+      throw InvalidImageFormatException(
+        "RGBA_8888 frames must contain exactly one image plane.",
+      )
+    }
+    val plane = planes[0]
+    val pixelStride = plane.pixelStride
+    val rowStride = plane.rowStride
+    val minimumRowBytes = width.toLong() * RGBA_BYTES_PER_PIXEL
+    if (
+      pixelStride != RGBA_BYTES_PER_PIXEL ||
+      minimumRowBytes > Int.MAX_VALUE ||
+      rowStride.toLong() < minimumRowBytes
+    ) {
+      throw InvalidImageFormatException(
+        "RGBA_8888 frame has unsupported pixel or row stride.",
+      )
+    }
+
+    val source = plane.buffer
+    val basePosition = source.position()
+    val firstPixelOffset = crop.top.toLong() * rowStride +
+      crop.left.toLong() * pixelStride
+    val requiredBytes = firstPixelOffset +
+      (crop.height() - 1L) * rowStride +
+      crop.width().toLong() * RGBA_BYTES_PER_PIXEL
+    if (
+      requiredBytes > source.remaining().toLong() ||
+      basePosition.toLong() + requiredBytes > source.limit().toLong()
+    ) {
+      throw IllegalArgumentException(
+        "The RGBA image plane is shorter than its dimensions and row stride require.",
+      )
+    }
+
+    val outputWidth = crop.width()
+    val outputHeight = crop.height()
+    val outputRowBytesLong = outputWidth.toLong() * RGBA_BYTES_PER_PIXEL
+    val outputSize = outputRowBytesLong * outputHeight
+    if (outputRowBytesLong > Int.MAX_VALUE || outputSize > Int.MAX_VALUE) {
+      throw IllegalArgumentException("The RGBA image dimensions are too large.")
+    }
+    val outputRowBytes = outputRowBytesLong.toInt()
+    val contiguous = crop.left == 0 &&
+      crop.top == 0 &&
+      outputWidth == width &&
+      outputHeight == height &&
+      rowStride == outputRowBytes
+    val rgbaBuffer = if (contiguous) {
+      source.slice().apply {
+        limit(outputRowBytes * outputHeight)
+      }
+    } else {
+      val packed = ByteBuffer.allocateDirect(outputRowBytes * outputHeight)
+      val row = ByteArray(outputRowBytes)
+      val sourceView = source.duplicate()
+      for (rowIndex in 0 until outputHeight) {
+        val rowOffset = basePosition + firstPixelOffset.toInt() + rowIndex * rowStride
+        sourceView.position(rowOffset)
+        sourceView.get(row)
+        packed.put(row)
+      }
+      packed.flip()
+      packed
+    }
+
+    return ByteBufferImageBuilder(
+      rgbaBuffer,
+      outputWidth,
+      outputHeight,
+      MPImage.IMAGE_FORMAT_RGBA,
+    ).build()
   }
 
   private fun handleResult(
     sessionGeneration: Int,
     result: HandLandmarkerResult,
-    imageWidth: Int,
-    imageHeight: Int,
   ) {
+    val pending = takePendingInference(sessionGeneration) ?: return
     if (generation != sessionGeneration || !isActive) {
-      releasePendingImage(sessionGeneration)
+      closePendingInference(pending)
       return
     }
 
+    closePendingInference(pending)
     val hands = result.landmarks().mapIndexed { handIndex, landmarks ->
       val handedness = result.handedness()
         .getOrNull(handIndex)
@@ -374,6 +610,16 @@ class HandLandmarkerCameraView(
         )
       }
     }
+    val imageWidth = if (pending.rotationDegrees % 180 == 0) {
+      pending.width
+    } else {
+      pending.height
+    }
+    val imageHeight = if (pending.rotationDegrees % 180 == 0) {
+      pending.height
+    } else {
+      pending.width
+    }
 
     post {
       if (generation == sessionGeneration && isActive) {
@@ -388,26 +634,120 @@ class HandLandmarkerCameraView(
             "timestampMs" to result.timestampMs().toDouble(),
             "isHandPresent" to hands.isNotEmpty(),
             "hands" to hands,
+            "frameWidth" to imageWidth,
+            "frameHeight" to imageHeight,
+            "cameraRotationDegrees" to pending.rotationDegrees,
+            "cameraFacing" to facing,
           ),
         )
       }
     }
-    releasePendingImage(sessionGeneration)
   }
 
-  private fun releasePendingImage(sessionGeneration: Int) {
-    val image = synchronized(pendingLock) {
-      if (pendingGeneration != sessionGeneration) {
+  private fun takePendingInference(sessionGeneration: Int): PendingInference? {
+    return synchronized(pendingLock) {
+      val current = pendingInference
+      if (current == null || current.sessionGeneration != sessionGeneration) {
         null
       } else {
-        val current = pendingImage
-        pendingImage = null
-        pendingGeneration = -1
-        detectionInFlight = false
+        pendingInference = null
+        pendingTimeout?.let(mainHandler::removeCallbacks)
+        pendingTimeout = null
         current
       }
     }
-    image?.close()
+  }
+
+  private fun releasePendingInference(sessionGeneration: Int) {
+    takePendingInference(sessionGeneration)?.let(::closePendingInference)
+  }
+
+  private fun closePendingInference(pending: PendingInference) {
+    try {
+      pending.input.close()
+    } catch (error: Exception) {
+      Log.w(TAG, "Failed to release MediaPipe image input.", error)
+    }
+    closeImageProxy(pending.image)
+  }
+
+  private fun closeImageProxy(image: ImageProxy) {
+    try {
+      image.close()
+    } catch (error: Exception) {
+      Log.w(TAG, "Failed to close a CameraX image.", error)
+    }
+  }
+
+  private fun handleDetectionTimeout(sessionGeneration: Int) {
+    val pendingExists = synchronized(pendingLock) {
+      pendingInference?.sessionGeneration == sessionGeneration
+    }
+    if (
+      !pendingExists ||
+      generation != sessionGeneration ||
+      !isActive
+    ) {
+      return
+    }
+
+    generation += 1
+    timedOutGeneration = sessionGeneration
+    analysisUseCase?.clearAnalyzer()
+    val previousLandmarker = landmarker
+    landmarker = null
+    emitError(
+      "DETECTION_TIMEOUT",
+      "Hand detection timed out. Stop and restart the camera to try again.",
+      "landmarker",
+    )
+    closeLandmarkerAndReleasePending(
+      previousLandmarker,
+      sessionGeneration,
+    )
+  }
+
+  private fun closeLandmarkerAsync(target: HandLandmarker) {
+    val executor = detectorExecutor
+    if (executor == null || executor.isShutdown) {
+      closeLandmarker(target)
+      return
+    }
+    try {
+      executor.execute { closeLandmarker(target) }
+    } catch (error: java.util.concurrent.RejectedExecutionException) {
+      closeLandmarker(target)
+    }
+  }
+
+  private fun closeLandmarker(target: HandLandmarker) {
+    synchronized(detectorLock) {
+      try {
+        target.close()
+      } catch (error: Exception) {
+        Log.w(TAG, "Failed to close the MediaPipe hand detector.", error)
+      }
+    }
+  }
+
+  private fun closeLandmarkerAndReleasePending(
+    target: HandLandmarker?,
+    pendingGeneration: Int?,
+  ) {
+    val cleanup = Runnable {
+      target?.let(::closeLandmarker)
+      pendingGeneration?.let(::releasePendingInference)
+    }
+    val executor = detectorExecutor
+    if (executor == null || executor.isShutdown) {
+      cleanup.run()
+      return
+    }
+    try {
+      executor.execute(cleanup)
+    } catch (error: java.util.concurrent.RejectedExecutionException) {
+      cleanup.run()
+    }
   }
 
   private fun stopCamera(shutdownExecutors: Boolean = false) {
@@ -427,18 +767,15 @@ class HandLandmarkerCameraView(
     cameraProvider = null
     boundUseCases = emptyArray()
 
-    val previousGeneration = pendingGeneration
-    if (previousGeneration >= 0) {
-      releasePendingImage(previousGeneration)
+    val pendingSessionGeneration = synchronized(pendingLock) {
+      pendingInference?.sessionGeneration
     }
-
     val previousLandmarker = landmarker
     landmarker = null
-    detectorExecutor?.let { executor ->
-      if (previousLandmarker != null && !executor.isShutdown) {
-        executor.execute { previousLandmarker.close() }
-      }
-    }
+    closeLandmarkerAndReleasePending(
+      previousLandmarker,
+      pendingSessionGeneration,
+    )
     landmarkOverlay.clear()
 
     if (shutdownExecutors) {
@@ -449,8 +786,23 @@ class HandLandmarkerCameraView(
     }
   }
 
-  private fun emitError(message: String, source: String = "camera") {
-    onError(mapOf("message" to message, "source" to source))
+  private fun emitError(
+    code: String,
+    message: String,
+    source: String = "camera",
+    cause: Throwable? = null,
+  ) {
+    val shouldReport = synchronized(reportedErrors) {
+      reportedErrors.add("$source:$code")
+    }
+    if (!shouldReport) return
+
+    if (cause == null || !debugMode) {
+      Log.e(TAG, "$code: $message")
+    } else {
+      Log.e(TAG, "$code: $message", cause)
+    }
+    onError(mapOf("code" to code, "message" to message, "source" to source))
   }
 
   private companion object {
@@ -463,5 +815,10 @@ class HandLandmarkerCameraView(
     const val DEFAULT_PROCESSING_INTERVAL_MS = 100
     const val MIN_PROCESSING_INTERVAL_MS = 33
     const val MAX_PROCESSING_INTERVAL_MS = 1000
+    const val RGBA_BYTES_PER_PIXEL = 4
+    const val DETECTION_TIMEOUT_MS = 10_000L
   }
+
+  private class InvalidImageFormatException(message: String) :
+    IllegalArgumentException(message)
 }

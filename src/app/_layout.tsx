@@ -16,6 +16,9 @@ export default function RootLayout() {
         }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="models" options={{ headerShown: false }} />
+        <Stack.Screen name="dataset" options={{ headerShown: false }} />
+        <Stack.Screen name="dataset/samples" options={{ headerShown: false }} />
+        <Stack.Screen name="dataset/sample/[id]" options={{ headerShown: false }} />
       </Stack>
     </>
   );

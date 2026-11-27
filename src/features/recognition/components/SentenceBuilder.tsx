@@ -25,6 +25,8 @@ import { theme } from '@/theme';
 
 type SentenceBuilderProps = {
   prediction?: SignPrediction | null;
+  predictionResetKey?: number;
+  recognitionEnabled?: boolean;
 };
 
 function getErrorMessage(error: unknown): string {
@@ -35,9 +37,11 @@ function getErrorMessage(error: unknown): string {
 
 export default function SentenceBuilder({
   prediction,
+  predictionResetKey,
+  recognitionEnabled = false,
 }: SentenceBuilderProps) {
   const builder = useSentenceBuilder();
-  const { addPrediction } = builder;
+  const { addPrediction, resetRecognition } = builder;
   const [feedback, setFeedback] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const hasSentence = builder.sentence.trim().length > 0;
@@ -47,6 +51,12 @@ export default function SentenceBuilder({
       addPrediction(prediction);
     }
   }, [addPrediction, prediction]);
+
+  useEffect(() => {
+    if (predictionResetKey !== undefined) {
+      resetRecognition();
+    }
+  }, [predictionResetKey, resetRecognition]);
 
   const copySentence = async () => {
     try {
@@ -91,10 +101,11 @@ export default function SentenceBuilder({
     <AppCard style={styles.card}>
       <Text style={styles.sectionTitle}>SENTENCE BUILDER</Text>
       <Text style={styles.description}>
-        When recognition is connected, predictions require{' '}
-        {STABLE_PREDICTION_FRAME_COUNT} consecutive frames at{' '}
-        {Math.round(MIN_PREDICTION_CONFIDENCE * 100)}% confidence. Recognition
-        is currently unavailable; you can edit the sentence directly.
+        {recognitionEnabled
+          ? `Predictions require ${STABLE_PREDICTION_FRAME_COUNT} consecutive frames at ${Math.round(
+              MIN_PREDICTION_CONFIDENCE * 100,
+            )}% confidence.`
+          : 'A compatible verified gesture model is required for translation. You can edit the sentence directly.'}
       </Text>
 
       {builder.words.length > 0 ? (

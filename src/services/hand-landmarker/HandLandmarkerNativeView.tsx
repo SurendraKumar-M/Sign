@@ -6,6 +6,20 @@ import { Platform, View, type NativeSyntheticEvent, type ViewProps } from 'react
 
 import type { NativeHandDetectionEvent } from '@/services/hand-landmarker/types';
 
+export type NativeHandLandmarkerErrorCode =
+  | 'INVALID_IMAGE_FORMAT'
+  | 'INVALID_FRAME'
+  | 'MEDIAPIPE_INITIALIZATION_ERROR'
+  | 'INFERENCE_ERROR'
+  | 'DETECTION_TIMEOUT'
+  | 'CAMERA_ERROR';
+
+export interface NativeHandLandmarkerError {
+  code: NativeHandLandmarkerErrorCode;
+  message: string;
+  source: 'camera' | 'landmarker';
+}
+
 export interface HandLandmarkerNativeViewProps extends ViewProps {
   isActive: boolean;
   facing: 'front' | 'back';
@@ -16,10 +30,7 @@ export interface HandLandmarkerNativeViewProps extends ViewProps {
   ) => void;
   onCameraReady: (event: NativeSyntheticEvent<Record<string, never>>) => void;
   onError: (
-    event: NativeSyntheticEvent<{
-      message: string;
-      source: 'camera' | 'landmarker';
-    }>,
+    event: NativeSyntheticEvent<NativeHandLandmarkerError>,
   ) => void;
 }
 

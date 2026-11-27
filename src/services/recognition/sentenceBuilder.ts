@@ -25,6 +25,7 @@ export const INITIAL_SENTENCE_BUILDER_STATE: SentenceBuilderState = {
 
 export type SentenceBuilderAction =
   | { type: 'prediction'; prediction: SignPrediction | null }
+  | { type: 'reset-recognition' }
   | { type: 'edit'; sentence: string }
   | { type: 'undo-last-word' }
   | { type: 'remove-word'; index: number }
@@ -118,6 +119,11 @@ export function sentenceBuilderReducer(
   switch (action.type) {
     case 'prediction':
       return handlePrediction(state, action.prediction);
+    case 'reset-recognition':
+      return {
+        ...resetCandidate(state),
+        committedLabelKey: null,
+      };
     case 'edit':
       return resetCandidate(state, action.sentence);
     case 'undo-last-word': {

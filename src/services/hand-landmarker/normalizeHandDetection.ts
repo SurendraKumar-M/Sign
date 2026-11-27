@@ -70,5 +70,9 @@ export function normalizeHandDetection(
     timestampMs,
     isHandPresent: hands.length > 0,
     hands,
+    frameWidth: event.frameWidth ?? null,
+    frameHeight: event.frameHeight ?? null,
+    cameraRotationDegrees: event.cameraRotationDegrees ?? null,
+    cameraFacing: event.cameraFacing ?? 'back',
   };
 }

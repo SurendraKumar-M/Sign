@@ -8,6 +8,7 @@ import {
   type HandDetectionResult,
   type NativeHandDetectionEvent,
 } from '@/services/hand-landmarker/types';
+import type { NativeHandLandmarkerError } from '@/services/hand-landmarker/HandLandmarkerNativeView';
 
 type DetectionListener = (detection: HandDetectionResult) => void;
 
@@ -44,9 +45,9 @@ export default function useHandLandmarker(
   );
 
   const onError = useCallback(
-    (event: NativeSyntheticEvent<{ message: string }>) => {
+    (event: NativeSyntheticEvent<NativeHandLandmarkerError>) => {
       setDetection(EMPTY_HAND_DETECTION);
-      setError(event.nativeEvent.message);
+      setError(`${event.nativeEvent.code}: ${event.nativeEvent.message}`);
     },
     [],
   );

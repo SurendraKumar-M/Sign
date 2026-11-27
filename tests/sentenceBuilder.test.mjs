@@ -55,6 +55,13 @@ test('suppresses duplicate camera frames until a neutral gap rearms the word', (
   assert.equal(state.sentence, 'hello hello');
 });
 
+test('resets duplicate suppression when the hand disappears', () => {
+  let state = recognize(INITIAL_SENTENCE_BUILDER_STATE, 'hello');
+  state = dispatch(state, { type: 'reset-recognition' });
+  state = recognize(state, 'hello');
+  assert.equal(state.sentence, 'hello hello');
+});
+
 test('undo removes the last word and is safe on an empty sentence', () => {
   let state = dispatch(INITIAL_SENTENCE_BUILDER_STATE, {
     type: 'edit',

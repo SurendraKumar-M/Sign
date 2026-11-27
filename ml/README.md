@@ -2,8 +2,9 @@
 
 This workspace collects **landmark sequences**, validates and normalizes them,
 compares lightweight classifiers, evaluates a held-out test set, and exports a
-TensorFlow Lite model. It does not collect or store camera frames, and the
-exported classifier is not integrated into the React Native app.
+TensorFlow Lite model. It does not collect or store camera frames. The React
+Native app has an offline TFLite inference path for compatible exported
+classifiers, but this repository does not yet include a trained classifier.
 
 The initial [`labels.json`](./labels.json) is intentionally empty. Set the real
 sign language and add the 10–20 labels you plan to recognize. Do not use
@@ -107,9 +108,11 @@ python -m ml.gesture_pipeline.cli predict --model-dir ml\artifacts\run-001 --sam
 The model expects 16 temporally resampled frames, two handedness-ordered hand
 slots, a per-hand presence mask, and 21 wrist-relative, palm-scale-normalized
 landmarks per hand. The metadata JSON records the input shape, label indices,
-normalization, and training split. The app currently checks local model
-availability only; TFLite validation and on-device inference are not
-implemented. No classifier artifact or label metadata is currently installed.
+normalization, and training split. The app validates installed metadata and tensor shapes before running inference
+with the local TFLite runtime. No classifier artifact or populated label
+metadata is currently included, and no sign predictions are available until a
+real model is trained, installed, and tested in a development build. Once
+installed, inference does not require network access.
 
 Run the focused Python unit tests (these test transformations and splitting;
 they are not training data and produce no performance metrics):

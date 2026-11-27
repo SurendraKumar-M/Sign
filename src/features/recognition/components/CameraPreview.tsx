@@ -1,10 +1,9 @@
 import { CameraView } from 'expo-camera';
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -15,25 +14,41 @@ import StatusBadge from '@/components/StatusBadge';
 import HandLandmarkerNativeViewAdapter, {
   isNativeHandLandmarkerAvailable,
 } from '@/services/hand-landmarker/HandLandmarkerNativeView';
-import useLandmarkDatasetRecorder from '@/services/hand-landmarker/useLandmarkDatasetRecorder';
 import useHandLandmarker from '@/services/hand-landmarker/useHandLandmarker';
+import type { HandDetectionResult } from '@/services/hand-landmarker/types';
 import useCameraSession from '@/services/camera/useCameraSession';
 import { theme } from '@/theme';
 
-export default function CameraPreview() {
+type CameraPreviewProps = {
+  onDetection?: (detection: HandDetectionResult) => void;
+  onRecognitionReset?: () => void;
+};
+
+export default function CameraPreview({
+  onDetection,
+  onRecognitionReset,
+}: CameraPreviewProps) {
   const { height: windowHeight } = useWindowDimensions();
   const camera = useCameraSession();
-  const recorder = useLandmarkDatasetRecorder();
-  const handLandmarker = useHandLandmarker(recorder.captureDetection);
+  const onHandDetection = useCallback(
+    (detection: HandDetectionResult) => {
+      onDetection?.(detection);
+    },
+    [onDetection],
+  );
+  const handLandmarker = useHandLandmarker(onHandDetection);
   const { reset } = handLandmarker;
-  const { cancelRecording } = recorder;
 
   useEffect(() => {
     if (!camera.isCameraActive) {
       reset();
-      cancelRecording();
+      onRecognitionReset?.();
     }
-  }, [camera.isCameraActive, cancelRecording, reset]);
+  }, [
+    camera.isCameraActive,
+    onRecognitionReset,
+    reset,
+  ]);
 
   const isNativeHandDetectionSupported = isNativeHandLandmarkerAvailable;
   const previewHeight = Math.min(420, Math.max(260, windowHeight * 0.42));
@@ -60,6 +75,7 @@ export default function CameraPreview() {
                     });
                   } else {
                     handLandmarker.onError(event);
+                    onRecognitionReset?.();
                   }
                 }}
               />
@@ -209,7 +225,7 @@ export default function CameraPreview() {
                 title="Camera is off"
                 description={
                   isNativeHandDetectionSupported
-                    ? 'Start the camera and on-device hand landmark detection. Gesture classification is not implemented.'
+                    ? 'Start the camera for on-device hand landmarks. A verified trained gesture model is required for translation.'
                     : 'Start the live camera preview. Hand landmark detection requires the SignBridge development build.'
                 }
                 actionLabel={
@@ -305,70 +321,6 @@ export default function CameraPreview() {
               Debug overlay shows the 21 landmarks for each detected hand.
             </Text>
           ) : null}
-          <View style={styles.collectionDivider} />
-          <Text style={styles.controlLabel}>OPT-IN DATA COLLECTION</Text>
-          <Text style={styles.debugNote}>
-            Records landmark coordinates only while a sample is active. Camera
-            frames are never saved.
-          </Text>
-          <TextInput
-            accessibilityLabel="Gesture label ID"
-            autoCapitalize="none"
-            autoCorrect={false}
-            editable={!recorder.isRecording && !recorder.isSaving}
-            onChangeText={recorder.setLabel}
-            placeholder="Gesture label ID (for example: hello)"
-            placeholderTextColor={theme.colors.textSecondary}
-            style={styles.collectionInput}
-            value={recorder.label}
-          />
-          <TextInput
-            accessibilityLabel="Pseudonymous signer ID"
-            autoCapitalize="none"
-            autoCorrect={false}
-            editable={!recorder.isRecording && !recorder.isSaving}
-            onChangeText={recorder.setSignerId}
-            placeholder="Pseudonymous signer ID (for example: signer_01)"
-            placeholderTextColor={theme.colors.textSecondary}
-            style={styles.collectionInput}
-            value={recorder.signerId}
-          />
-          <View style={styles.controls}>
-            {recorder.isRecording ? (
-              <AppButton
-                label={`Stop and save sample (${recorder.frameCount} frames)`}
-                onPress={() => void recorder.stopRecording()}
-                disabled={recorder.isSaving}
-              />
-            ) : (
-              <AppButton
-                label={recorder.isSaving ? 'Saving sample...' : 'Record sample'}
-                onPress={recorder.startRecording}
-                disabled={!camera.isCameraReady || recorder.isSaving}
-              />
-            )}
-            <AppButton
-              label="Export JSONL"
-              onPress={() => void recorder.exportDataset()}
-              variant="secondary"
-              disabled={recorder.isRecording || recorder.isSaving}
-            />
-          </View>
-          {recorder.isRecording ? (
-            <Text style={styles.debugNote}>
-              Recording up to 10 seconds. Show one complete sign, then stop to
-              save the sample.
-              {recorder.limitReached ? ' Capture limit reached; stop now.' : ''}
-            </Text>
-          ) : recorder.sampleCount > 0 ? (
-            <Text style={styles.debugNote}>
-              Saved {recorder.sampleCount} sample
-              {recorder.sampleCount === 1 ? '' : 's'} this app session.
-            </Text>
-          ) : null}
-          {recorder.error !== null ? (
-            <Text style={styles.errorDetails}>{recorder.error}</Text>
-          ) : null}
         </View>
       ) : null}
       <Text style={styles.privacyNote}>
@@ -439,21 +391,6 @@ const styles = StyleSheet.create({
     color: theme.colors.textSecondary,
     fontSize: 12,
     lineHeight: 18,
-  },
-  collectionDivider: {
-    backgroundColor: theme.colors.border,
-    height: 1,
-    marginVertical: theme.spacing.small,
-  },
-  collectionInput: {
-    backgroundColor: theme.colors.surfaceRaised,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radius.medium,
-    borderWidth: 1,
-    color: theme.colors.text,
-    fontSize: 14,
-    minHeight: 48,
-    paddingHorizontal: theme.spacing.medium,
   },
   overlay: {
     ...StyleSheet.absoluteFill,

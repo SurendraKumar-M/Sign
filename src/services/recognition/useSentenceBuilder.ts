@@ -17,6 +17,9 @@ export default function useSentenceBuilder() {
   const addPrediction = useCallback((prediction: SignPrediction | null) => {
     dispatch({ type: 'prediction', prediction });
   }, []);
+  const resetRecognition = useCallback(() => {
+    dispatch({ type: 'reset-recognition' });
+  }, []);
   const editSentence = useCallback((sentence: string) => {
     dispatch({ type: 'edit', sentence });
   }, []);
@@ -37,6 +40,7 @@ export default function useSentenceBuilder() {
     sentence: state.sentence,
     words: getSentenceWords(state.sentence),
     addPrediction,
+    resetRecognition,
     editSentence,
     undoLastWord,
     removeWord,

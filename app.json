@@ -61,7 +61,8 @@
       ],
       "expo-build-properties",
       "expo-sharing",
-      "expo-sqlite"
+      "expo-sqlite",
+      "react-native-fast-tflite"
     ],
     "experiments": {
       "typedRoutes": true

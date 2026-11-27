@@ -17,11 +17,19 @@ export interface HandDetectionResult {
   timestampMs: number | null;
   isHandPresent: boolean;
   hands: DetectedHand[];
+  frameWidth?: number | null;
+  frameHeight?: number | null;
+  cameraRotationDegrees?: number | null;
+  cameraFacing?: 'front' | 'back';
 }
 
 export interface NativeHandDetectionEvent {
   timestampMs: number;
   isHandPresent: boolean;
+  frameWidth?: number;
+  frameHeight?: number;
+  cameraRotationDegrees?: number;
+  cameraFacing?: 'front' | 'back';
   hands: {
     handedness: Handedness;
     handednessConfidence: number | null;

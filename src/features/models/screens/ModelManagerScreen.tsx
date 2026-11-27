@@ -164,7 +164,7 @@ export default function ModelManagerScreen() {
                 <Text style={styles.description}>
                   {state.offline
                     ? 'You are offline. Installed models remain available; checking for releases and downloading require internet access.'
-                    : 'Model files stay on-device. Downloads need internet; classifier inference is not yet connected, so installing a model will not enable sign predictions.'}
+                      : 'Model files stay on-device. A compatible verified TFLite model runs locally; downloading a model requires internet access.'}
                 </Text>
                 <AppButton
                   label={state.isRefreshing ? 'Refreshing...' : 'Refresh status'}

@@ -31,6 +31,11 @@ export default function HomeScreen() {
             onPress={() => router.push('/models')}
             variant="secondary"
           />
+          <AppButton
+            label="Collect ISL dataset"
+            onPress={() => router.navigate('/dataset' as never)}
+            variant="secondary"
+          />
         </View>
       </AppCard>
 
