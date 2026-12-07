@@ -59,10 +59,10 @@ Alphabet labels are `A-Z`. J and Z must be interpreted as temporal sequences.
 Static alphabet signs may also contain temporal repeats.
 
 Word labels are uppercase identifiers. The initial vocabulary includes
-`HELLO`, `HELP`, `YES`, `NO`, `THANK_YOU`, `PLEASE`, `SORRY`, `WELCOME`,
-`WATER`, `FOOD`, `TIME`, `WHERE`, `WHAT`, `UNDERSTAND`, `WANT`, `MY`,
-`NAME_IS`, `I`, `YOU`, and `GOOD`. `NO_SIGN`/idle material is not an initial
-label and must only be collected with an explicit project-approved label.
+`NO_SIGN` (idle/no-sign), `HELLO`, `HELP`, `YES`, `NO`, `THANK_YOU`,
+`PLEASE`, `SORRY`, `WELCOME`, `WATER`, `FOOD`, `TIME`, `WHERE`, `WHAT`,
+`UNDERSTAND`, `WANT`, `MY`, `NAME_IS`, `I`, `YOU`, and `GOOD`. `NO_SIGN` is a
+dataset label only and is not wired into production recognition.
 
 Word signs can require pose, facial expression, or context not represented
 by hand landmarks. Dataset metadata must not claim unsupported recognition
@@ -70,10 +70,22 @@ coverage.
 
 ## Validation
 
-The default alphabet threshold requires at least 5 valid frames and at least
-60% valid frame ratio. The default word threshold requires at least 10 valid
-frames and at least 70% valid frame ratio. Durations and thresholds are
-stored in `validationMetadata`.
+Validation is label-aware. Static alphabet labels (`A-Z` except `J` and `Z`)
+require at least 5 valid frames and at least 60% valid-frame ratio and apply
+no motion threshold, so static handshapes are accepted. Dynamic alphabet
+labels `J` and `Z` require at least 8 valid frames, at least 500 ms, and a
+minimum centroid path length for one consistently tracked hand; motion is
+only measured between adjacent frames that both contain the same hand, so
+missing frames and handedness changes cannot create artificial movement.
+Ordinary word labels require at least 10 valid frames and at least 70%
+valid-frame ratio.
+
+`NO_SIGN` may contain no detected hands. It requires at least 10 frames, at
+least 800 ms, chronological timestamps, and no frame gap over 2000 ms. Up to
+20% of frames may contain hand landmarks (with a minimum tolerance of one
+frame) to allow occasional false detections. Corrupted or inconsistent
+landmark and detector metadata is rejected for every label, including
+`NO_SIGN`. Durations and thresholds are stored in `validationMetadata`.
 
 ## Future preprocessing
 

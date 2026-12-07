@@ -6,6 +6,7 @@ export const ALPHABET_LABELS = [
 ] as const;
 
 export const WORD_LABELS = [
+  'NO_SIGN',
   'HELLO',
   'HELP',
   'YES',

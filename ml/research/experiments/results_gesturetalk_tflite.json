@@ -1,0 +1,292 @@
+{
+  "tensorflow": "2.22.0",
+  "keras": "3.16.0",
+  "numpy": "2.5.5",
+  "source_sha256": "7527577cf5301082bb69f5d04da1179a3de8f0df8cd6dc98dbe8c7c354bb1e62",
+  "source_bytes": 3441998,
+  "config_patches": {
+    "orthogonal_initializer": 2
+  },
+  "patched_sha256": "0767ae7e6422db552d0b1363ac7d147b7fd670d8cdfbe2d4b6b8075945bd46ef",
+  "model_name": "sequential",
+  "params": 283292,
+  "input_signature": [
+    [
+      null,
+      20,
+      126
+    ]
+  ],
+  "output_signature": [
+    [
+      null,
+      28
+    ]
+  ],
+  "layers": [
+    {
+      "name": "lstm",
+      "class": "LSTM",
+      "output_shape": "None",
+      "units": 128
+    },
+    {
+      "name": "batch_normalization",
+      "class": "BatchNormalization",
+      "output_shape": "None",
+      "units": null
+    },
+    {
+      "name": "dropout",
+      "class": "Dropout",
+      "output_shape": "None",
+      "units": null
+    },
+    {
+      "name": "lstm_1",
+      "class": "LSTM",
+      "output_shape": "None",
+      "units": 128
+    },
+    {
+      "name": "batch_normalization_1",
+      "class": "BatchNormalization",
+      "output_shape": "None",
+      "units": null
+    },
+    {
+      "name": "dropout_1",
+      "class": "Dropout",
+      "output_shape": "None",
+      "units": null
+    },
+    {
+      "name": "dense",
+      "class": "Dense",
+      "output_shape": "None",
+      "units": 128
+    },
+    {
+      "name": "dense_1",
+      "class": "Dense",
+      "output_shape": "None",
+      "units": 28
+    }
+  ],
+  "labels": [
+    "BATHROOM",
+    "DONT",
+    "FOOD",
+    "HELLO",
+    "HELP",
+    "I",
+    "INDIAN",
+    "I_LOVE_YOU",
+    "MY",
+    "NAME_IS",
+    "NICE",
+    "NO",
+    "NO_SIGN",
+    "OKAY",
+    "PLEASE",
+    "SORRY",
+    "THANK_YOU",
+    "THIS_PLACE",
+    "TIME",
+    "TO_MEET",
+    "UNDERSTAND",
+    "WANT",
+    "WATER",
+    "WELCOME",
+    "WHAT",
+    "WHERE",
+    "YES",
+    "YOU"
+  ],
+  "label_count": 28,
+  "default_keras_conversion": {
+    "ok": false,
+    "error_class": "ConverterError",
+    "error_head": "<unknown>:0: error: loc(fused[\"TensorListReserve:\", \"sequential/lstm/TensorArrayV2_1\"]): 'tf.TensorListReserve' op requires element_shape to be static during TF Lite transformation pass",
+    "mentions_tensorlist": true
+  },
+  "conversion_path": "TFLiteConverter.from_concrete_functions([serve], serve) with static batch=1",
+  "float32": {
+    "bytes": 1158432,
+    "sha256": "fa88f031b0508a6f14764685bd77f6dd9f081ffef80ad4910d76893e0c87cd73"
+  },
+  "float16": {
+    "bytes": 590616,
+    "sha256": "45a3927bd42dfdabaf972935643d01fbc3e4f7810d54e9f04671bc8037704724"
+  },
+  "tflite_float32": {
+    "dtype_note": "float32 (no quantization)",
+    "input_details": {
+      "name": "x",
+      "shape": [
+        1,
+        20,
+        126
+      ],
+      "dtype": "float32",
+      "quantization": [
+        0.0,
+        0.0
+      ]
+    },
+    "output_details": {
+      "name": "Identity",
+      "shape": [
+        1,
+        28
+      ],
+      "dtype": "float32",
+      "quantization": [
+        0.0,
+        0.0
+      ]
+    },
+    "max_abs_diff": 3.5762786865234375e-07,
+    "mean_max_abs_diff": 2.086162567138672e-07,
+    "top1_agreement": "5/5",
+    "per_fixture": {
+      "zeros": {
+        "max_abs_diff": 3.5762786865234375e-07,
+        "mean_abs_diff": 2.5143744356423018e-08,
+        "keras_top1": "NO_SIGN",
+        "tflite_top1": "NO_SIGN",
+        "keras_top1_prob": 0.5226931571960449,
+        "tflite_top1_prob": 0.5226927995681763,
+        "top1_match": true
+      },
+      "uniform_pm1": {
+        "max_abs_diff": 3.5762786865234375e-07,
+        "mean_abs_diff": 2.4234395823441446e-08,
+        "keras_top1": "TO_MEET",
+        "tflite_top1": "TO_MEET",
+        "keras_top1_prob": 0.48003700375556946,
+        "tflite_top1_prob": 0.4800366461277008,
+        "top1_match": true
+      },
+      "normal_0_1": {
+        "max_abs_diff": 1.4901161193847656e-07,
+        "mean_abs_diff": 9.140161897188851e-09,
+        "keras_top1": "TO_MEET",
+        "tflite_top1": "TO_MEET",
+        "keras_top1_prob": 0.4442669749259949,
+        "tflite_top1_prob": 0.44426682591438293,
+        "top1_match": true
+      },
+      "two_static_hands": {
+        "max_abs_diff": 5.960464477539063e-08,
+        "mean_abs_diff": 6.101020387307341e-09,
+        "keras_top1": "TO_MEET",
+        "tflite_top1": "TO_MEET",
+        "keras_top1_prob": 0.6780251264572144,
+        "tflite_top1_prob": 0.6780250668525696,
+        "top1_match": true
+      },
+      "moving_hand": {
+        "max_abs_diff": 1.1920928955078125e-07,
+        "mean_abs_diff": 1.0669054972822778e-08,
+        "keras_top1": "NO_SIGN",
+        "tflite_top1": "NO_SIGN",
+        "keras_top1_prob": 0.5081896185874939,
+        "tflite_top1_prob": 0.5081897377967834,
+        "top1_match": true
+      }
+    }
+  },
+  "tflite_float16": {
+    "dtype_note": "float16 weights (Optimize.DEFAULT + float16)",
+    "input_details": {
+      "name": "x",
+      "shape": [
+        1,
+        20,
+        126
+      ],
+      "dtype": "float32",
+      "quantization": [
+        0.0,
+        0.0
+      ]
+    },
+    "output_details": {
+      "name": "Identity",
+      "shape": [
+        1,
+        28
+      ],
+      "dtype": "float32",
+      "quantization": [
+        0.0,
+        0.0
+      ]
+    },
+    "max_abs_diff": 9.304285049438477e-05,
+    "mean_max_abs_diff": 7.380247116088867e-05,
+    "top1_agreement": "5/5",
+    "per_fixture": {
+      "zeros": {
+        "max_abs_diff": 7.852911949157715e-05,
+        "mean_abs_diff": 5.6227874470745775e-06,
+        "keras_top1": "NO_SIGN",
+        "tflite_top1": "NO_SIGN",
+        "keras_top1_prob": 0.5226931571960449,
+        "tflite_top1_prob": 0.5227642059326172,
+        "top1_match": true
+      },
+      "uniform_pm1": {
+        "max_abs_diff": 6.496906280517578e-05,
+        "mean_abs_diff": 6.756718903488945e-06,
+        "keras_top1": "TO_MEET",
+        "tflite_top1": "TO_MEET",
+        "keras_top1_prob": 0.48003700375556946,
+        "tflite_top1_prob": 0.47999709844589233,
+        "top1_match": true
+      },
+      "normal_0_1": {
+        "max_abs_diff": 8.529424667358398e-05,
+        "mean_abs_diff": 7.113380239128933e-06,
+        "keras_top1": "TO_MEET",
+        "tflite_top1": "TO_MEET",
+        "keras_top1_prob": 0.4442669749259949,
+        "tflite_top1_prob": 0.4441940486431122,
+        "top1_match": true
+      },
+      "two_static_hands": {
+        "max_abs_diff": 9.304285049438477e-05,
+        "mean_abs_diff": 1.0770157781995035e-05,
+        "keras_top1": "TO_MEET",
+        "tflite_top1": "TO_MEET",
+        "keras_top1_prob": 0.6780251264572144,
+        "tflite_top1_prob": 0.67793208360672,
+        "top1_match": true
+      },
+      "moving_hand": {
+        "max_abs_diff": 4.717707633972168e-05,
+        "mean_abs_diff": 3.382304173880714e-06,
+        "keras_top1": "NO_SIGN",
+        "tflite_top1": "NO_SIGN",
+        "keras_top1_prob": 0.5081896185874939,
+        "tflite_top1_prob": 0.5082200765609741,
+        "top1_match": true
+      }
+    }
+  },
+  "fixed_length_probe": {
+    "16": "rejected: RuntimeError: XNNPack delegate failed to reshape runtimeNode number 9 (TfLiteXNNPackDelegate) failed to prepare.",
+    "20": "accepted",
+    "25": "rejected: RuntimeError: XNNPack delegate failed to reshape runtimeNode number 9 (TfLiteXNNPackDelegate) failed to prepare."
+  },
+  "float32_ops": [
+    "ADD",
+    "FULLY_CONNECTED",
+    "MUL",
+    "RESHAPE",
+    "SOFTMAX",
+    "STRIDED_SLICE",
+    "WHILE"
+  ]
+}

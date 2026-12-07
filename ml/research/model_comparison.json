@@ -1,0 +1,479 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-07",
+  "scope": {
+    "goal": "Audit four pretrained Indian Sign Language model candidates for possible use in SignBridge (offline Android, Expo/React Native, on-device TFLite).",
+    "constraints": [
+      "No application code, screens, MediaPipe pipeline, classifier, model manager, DB schema, or dependency changes.",
+      "No integration of any pretrained model.",
+      "No deserialization of untrusted pickle/joblib artifacts; no execution of repository scripts.",
+      "None of the four models is assumed compatible with SignBridge's 16x128 landmark tensor."
+    ],
+    "verification_method": [
+      "Hugging Face REST API (model metadata, file trees, exact byte sizes).",
+      "Downloaded artifacts inspected as archives / structured formats (zip, HDF5, .keras, numpy).",
+      "PyTorch checkpoints loaded with weights_only=True (no arbitrary code execution).",
+      "joblib inspected with pickletools and raw structural parsing only (never joblib.load).",
+      "Source code read statically from GitHub raw files.",
+      "One real conversion experiment: Candidate D .keras -> TFLite, with numerical parity test."
+    ]
+  },
+  "signbridge_contract": {
+    "model_file_name": "gesture_classifier.tflite",
+    "max_model_size_bytes": 67108864,
+    "input": {
+      "dtype": "float32",
+      "shape": [null, 2048],
+      "temporal_steps": 16,
+      "features_per_frame": 128,
+      "layout": "2 hand slots x (1 presence flag + 21 landmarks x 3 coords)",
+      "hand_slots": ["Left", "Right"],
+      "normalization": "per-hand wrist-relative x/y/z divided by wrist-to-middle-MCP palm scale",
+      "temporal_resampling": "linear interpolation to 16 steps"
+    },
+    "output": {
+      "dtype": "float32",
+      "shape": [null, "class_count"],
+      "constraint": "probabilities must sum to 1 within 0.02"
+    },
+    "runtime_validation": [
+      "exactly one input and one output tensor",
+      "input must be 2-D [1 or -1, 2048]",
+      "output width must equal the metadata label count",
+      "metadata must declare schema_version 1, model_format 'TensorFlow Lite', model_file 'gesture_classifier.tflite'",
+      "feature metadata strings are matched exactly"
+    ],
+    "vocabulary": {
+      "alphabet": ["A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z"],
+      "words": ["HELLO","HELP","YES","NO","THANK_YOU","PLEASE","SORRY","WELCOME","WATER","FOOD","TIME","WHERE","WHAT","UNDERSTAND","WANT","MY","NAME_IS","I","YOU","GOOD"]
+    },
+    "training_data_state": {
+      "labels_json": "ml/labels.json contains schema_version 1, sign_language '', labels []",
+      "implication": "No captured SignBridge training data is committed, so no candidate can be accuracy-validated against SignBridge's own feature distribution."
+    }
+  },
+  "candidates": [
+    {
+      "id": "A",
+      "name": "ISL-Fingerspelling (dense frame annotations)",
+      "author": "kirandevraj",
+      "sources": {
+        "model_hub": "https://huggingface.co/kirandevraj/ISL-Fingerspelling",
+        "dataset_hub": "https://huggingface.co/datasets/kirandevraj/ISL-Fingerspelling",
+        "code": "https://github.com/Kirandevraj/ISL-Fingerspelling-Dense",
+        "paper_doi": "10.1007/978-3-032-31930-2_18"
+      },
+      "task": "Continuous fingerspelling transcription of signer-cropped RGB video (CTC over a-z + space), not isolated alphabet classification.",
+      "license": {
+        "declared": "cc-by-nc-4.0",
+        "evidence": [
+          "Hugging Face model card front matter: license: cc-by-nc-4.0",
+          "Hugging Face dataset card front matter: license: cc-by-nc-4.0"
+        ],
+        "license_file_present": false,
+        "github_license_api": "404 (no license detected)",
+        "commercial_use": "blocked",
+        "status": "clear_non_commercial"
+      },
+      "artifacts": [
+        {"file": "recognition_signer.pt", "bytes": 57519547, "sha256": "f54ff6b837ad898818f855ffadb282fbf9e9b58e9b5c0c379a32d3873ad6c9e4", "downloaded": true},
+        {"file": "recognition_standard.pt", "bytes": 57519547, "downloaded": false},
+        {"file": "frame_classifier_signer.pt", "bytes": 44841388, "downloaded": false},
+        {"file": "frame_classifier_standard.pt", "bytes": 44841388, "downloaded": false}
+      ],
+      "architecture": {
+        "type": "ResNet-18 + 2-layer BiLSTM + CTC",
+        "verified_from": "state_dict tensors of recognition_signer.pt (weights_only=True)",
+        "total_params": 14368780,
+        "fp32_weights_mib": 54.81,
+        "breakdown": {
+          "cnn_resnet18": {"tensors": 120, "params": 11186132},
+          "rnn_bilstm": {"tensors": 16, "params": 3153920, "hidden_size": 256, "layers": 2, "bidirectional": true},
+          "ctc_head": {"tensors": 2, "shape": [28, 512]},
+          "frame_classifier_head": {"tensors": 2, "shape": [28, 512]}
+        },
+        "checkpoint_extra_keys": ["epoch", "model_state_dict", "best_cer"]
+      },
+      "io_contract": {
+        "input": "(T, 3, 224, 224) RGB float32, direct cv2.resize to 224x224 (no letterbox), ImageNet mean/std normalization",
+        "frame_sampling": "native video fps; optional linear subsample to 200 frames",
+        "output": "(T, 28) per-frame CTC logits",
+        "decoding": "softmax -> argmax per frame -> collapse consecutive repeats -> drop blank index 0 -> map 1=space, 2..27=a..z -> strip",
+        "vocabulary_size": 28,
+        "pretrained_input_precondition": "signer-cropped video; accuracy degrades substantially on uncropped footage"
+      },
+      "dataset": {
+        "name": "ISL Fingerspelling (self-published)",
+        "license": "cc-by-nc-4.0",
+        "modality": "signer-cropped video",
+        "annotation_files": ["fingerspelling_annotations.csv", "letter_annotations.csv", "letter_timestamps.csv", "split_info.csv", "signer_split.csv"],
+        "size_category": "1K<n<10K clips, ~1.8 GB video (not bundled)",
+        "signer_independent_split": true,
+        "reported_metrics": {"cer_standard": 0.0487, "cer_signer_independent": 0.168}
+      },
+      "conversion": {
+        "tflite_attempted": false,
+        "reason": "PyTorch ResNet-18 + BiLSTM + CTC would need an ONNX/TF detour; input is 224x224 RGB video, which SignBridge's landmark pipeline cannot produce. License already blocks commercial use.",
+        "android_notes": "54.81 MiB fp32 weights is under the 64 MiB manifest cap but leaves little room; per-frame ResNet-18 inference is far heavier than a landmark MLP/LSTM."
+      },
+      "fit_for_signbridge": {
+        "alphabet": "partial_concept_only",
+        "words": "none",
+        "compatible_input": false,
+        "requires_app_changes": true,
+        "blockers": ["non-commercial license", "RGB video input", "continuous CTC decoding", "not isolated letters"]
+      }
+    },
+    {
+      "id": "B",
+      "name": "isl-models (Hierarchical Two-Stream Transformer)",
+      "author": "Abs6187",
+      "sources": {
+        "model_hub": "https://huggingface.co/Abs6187/isl-models",
+        "code_claimed": "https://github.com/Abs6187/DynamicIndianSignLanguageDetection",
+        "code_status": "GitHub repository returns 404 / no public code found"
+      },
+      "task": "Isolated ISL sign classification from video frames plus pose landmarks.",
+      "license": {
+        "declared": "mit",
+        "evidence": ["Hugging Face model card front matter: license: mit"],
+        "license_file_present": false,
+        "commercial_use": "allowed_by_declaration",
+        "status": "declared_mit_no_license_file"
+      },
+      "artifacts": [
+        {"file": "best_model_new.pth", "bytes": 39381548, "sha256": "2dfd95117c9c27272f2ffa6f127672f235c5a22efbdc465c5bd69577acf9d489", "downloaded": true},
+        {"file": "checkpoints/gating_model/best_model.pth", "bytes": 52055948, "downloaded": false},
+        {"file": "checkpoints/gating_model/checkpoint_epoch_*.pth", "bytes": 52062100, "note": "8 epoch checkpoints, 52.1 MB each"},
+        {"file": "checkpoints/group_0/best_model.pth", "bytes": 39384620, "downloaded": false},
+        {"file": "checkpoints/group_1/best_model.pth", "bytes": 39384620, "downloaded": false},
+        {"file": "checkpoints/group_2/best_model.pth", "bytes": 39381548, "downloaded": false},
+        {"file": "isl_rf_model.pkl", "bytes": 13630497, "downloaded": false, "note": "pickle, not inspected, undocumented"},
+        {"file": "isl_static_model.h5", "bytes": 691584, "sha256": "66dfd1e788b53e0b35a8a27ef0f57e9c1954887ba72ec8be8f0b33918dfbdcc", "downloaded": true, "note": "undocumented static MLP"},
+        {"file": "config.json", "bytes": 398},
+        {"file": "metadata.json", "bytes": 262}
+      ],
+      "architecture": {
+        "type": "HierarchicalTwoStreamTransformer (MobileNetV3-large visual stream + 1D-conv/transformer pose stream + gated fusion)",
+        "verified_from": "state_dict tensor shapes of best_model_new.pth (weights_only=True with a stub config class allowlisted) and config.json",
+        "total_params": 6091519,
+        "fp32_weights_mib": 23.24,
+        "breakdown": {
+          "visual_stream": {"tensors": 327, "params": 5089710},
+          "pose_stream": {"tensors": 80, "params": 769737, "input_projection": [128, 154, 1]},
+          "fusion": {"tensors": 8, "params": 197888},
+          "classifier": {"tensors": 6, "params": 34184, "logits": [8, 128]}
+        },
+        "checkpoint_extra_keys": ["epoch", "model_state_dict", "optimizer_state_dict", "scheduler_state_dict", "best_val_acc", "config", "class_names"],
+        "checkpoint_metadata": {"epoch": 41, "best_val_acc": 94.8905109489051, "config_NUM_CLASSES": 8}
+      },
+      "io_contract": {
+        "input_visual": "(T, 3, 128, 128) video frames",
+        "input_pose": "(T, 154) landmarks (hands + pose)",
+        "num_frames": 30,
+        "output": "(8,) softmax",
+        "preprocessing_documented": "MediaPipe 154-d vector, translation/scale/z-score normalization, 8 augmentations",
+        "preprocessing_verified": false
+      },
+      "static_sibling_model": {
+        "file": "isl_static_model.h5",
+        "framework": "Keras 3.10.0 (HDF5)",
+        "architecture": "Dense 42->256 relu -> Dropout 0.3 -> Dense 256->128 relu -> Dropout 0.3 -> Dense 128->64 relu -> Dense 64->35 softmax",
+        "input": [null, 42],
+        "output_classes": 35,
+        "label_mapping": "not provided anywhere in the repository",
+        "params": 54435,
+        "note": "42 features is consistent with 21 landmarks x 2 coords (one hand). 35 classes could be 26 letters + 9 digits, but this is unverified."
+      },
+      "dataset": {
+        "claim": "2000+ self-captured videos, 80+ ISL signs, 10+ signers",
+        "verified_counts": {"num_classes": 8, "train_samples": 1194, "val_samples": 137, "processing_time_minutes": 144.92},
+        "verification_note": "metadata.json and the checkpoint class_names both list exactly 8 classes; the README claims 80+ signs and 93.8% accuracy. The README accuracy/vocabulary claims are unverified and contradicted by the shipped artifact.",
+        "class_names": ["Hospital ", "How_Are_You_", "Monday", "Night", "Shoe", "Street", "Thank You", "Yellow"],
+        "released": false
+      },
+      "conversion": {
+        "tflite_attempted": false,
+        "reason": "The custom model class is not in the repository (GitHub 404), so the graph cannot be reconstructed for export. Checkpoints alone are not loadable as modules.",
+        "android_notes": "6.09M params / 23.24 MiB fp32 would fit the 64 MiB cap, but the dual video+pose input is not the SignBridge feature contract and export is blocked."
+      },
+      "fit_for_signbridge": {
+        "alphabet": "none",
+        "words": "one_class_overlap",
+        "overlapping_labels": ["THANK_YOU"],
+        "compatible_input": false,
+        "requires_app_changes": true,
+        "blockers": ["no model source code", "8-class artifact contradicts 80+ claim", "video + pose inputs"]
+      }
+    },
+    {
+      "id": "C",
+      "name": "VSRS V1 Models",
+      "author": "YojitArora",
+      "sources": {
+        "model_hub": "https://huggingface.co/YojitArora/VSRS-V1-Models",
+        "code_claimed": "https://github.com/YojitArora/VSRS",
+        "code_status": "GitHub repository unavailable (404 / not public at audit time)"
+      },
+      "task": "Isolated sign classification from single-frame MediaPipe hand landmarks, with app-level 5-frame probability averaging.",
+      "license": {
+        "declared": null,
+        "evidence": ["Hugging Face model card has no license field and no license file in the repository tree"],
+        "license_file_present": false,
+        "commercial_use": "unresolved",
+        "status": "unresolved"
+      },
+      "artifacts": [
+        {"file": "mlp/model.joblib", "bytes": 1084552, "sha256": "4f13ec96dee5999d2fb6ff8cefbd10d23f80b762ef2ddbe1c7656a5a00b23098", "downloaded": true},
+        {"file": "random_forest/model.joblib", "bytes": 2111748, "downloaded": false},
+        {"file": "linear_svm/model.joblib", "bytes": 410321, "downloaded": false},
+        {"file": "mediapipe/hand_landmarker.task", "bytes": 7819105, "downloaded": false}
+      ],
+      "architecture": {
+        "type": "scikit-learn MLPClassifier (primary), RandomForest (100 trees), linear SVM (C=1, probability=True)",
+        "verified_from": "pickletools/raw structural inspection of mlp/model.joblib (never deserialized)",
+        "mlp_config_string": "hidden=(256, 128), relu, adam, alpha=0.01, max_iter=500",
+        "n_features_in": 126,
+        "classes_count": 11,
+        "scaler": "StandardScaler present inside the artifact (n_features_in_=126, mean_ array)",
+        "label_encoder": "LabelEncoder present; classes_ = 11 strings in the order below",
+        "label_order_verified_from_artifact": ["cellphone", "good", "hello", "house", "i", "loud", "quiet", "red", "shoes", "teacher", "time"],
+        "sklearn_version": "1.9.0"
+      },
+      "io_contract": {
+        "input": "(126,) single frame = right hand 63 + left hand 63 (per model card)",
+        "normalization": "wrist-centered translation, maximum-radius scale; StandardScaler for MLP/SVM (fitted on training data)",
+        "temporal_handling": "outside the model: mean of 5 consecutive frame probabilities (rolling buffer in real time)",
+        "output": "(11,) class probabilities",
+        "missing_hands": "zero-padded slots"
+      },
+      "dataset": {
+        "name": "INCLUDE-50 subset (11 classes)",
+        "license": "CC BY 4.0 (dataset)",
+        "videos": {"train": 152, "validation": 18, "test": 39, "total": 209},
+        "feature_samples": {"train": 760, "validation": 90, "test": 195, "total": 1045},
+        "sampling": "5 frames per video",
+        "reported_accuracy": {"mlp_validation_video": 1.0, "mlp_test_video": 0.8974, "svm_test_video": 0.9231}
+      },
+      "conversion": {
+        "tflite_attempted": false,
+        "reason": "sklearn MLP/forest/SVM would need manual reimplementation or ONNX export, and even then the 126-d single-frame input does not match the 16x128 temporal contract. Not worth converting before licensing is resolved.",
+        "android_notes": "Model is tiny (1.08 MB joblib); a Dense-only reimplementation would be well under 100 KB, but the model has no temporal modeling."
+      },
+      "fit_for_signbridge": {
+        "alphabet": "none",
+        "words": "four_class_overlap",
+        "overlapping_labels": ["HELLO", "GOOD", "I", "TIME"],
+        "compatible_input": false,
+        "requires_app_changes": true,
+        "blockers": ["no license", "126-d single-frame input", "no temporal model", "left/right order differs from SignBridge"]
+      }
+    },
+    {
+      "id": "D",
+      "name": "GestureTalk",
+      "author": "sharonmary15",
+      "sources": {
+        "code_and_model": "https://github.com/sharonmary15/GestureTalk",
+        "model_hub": null
+      },
+      "task": "Isolated ISL word classification from a 20-frame window of normalized MediaPipe hand landmarks.",
+      "license": {
+        "declared": null,
+        "evidence": [
+          "GitHub API reports license: null",
+          "No LICENSE file in the repository tree",
+          "README contains no license section"
+        ],
+        "license_file_present": false,
+        "commercial_use": "unresolved",
+        "status": "unresolved"
+      },
+      "artifacts": [
+        {"file": "isl_lstm_model.keras", "bytes": 3441998, "sha256": "7527577cf5301082bb69f5d04da1179a3de8f0df8cd6dc98dbe8c7c354bb1e62", "downloaded": true, "stored_as": "gesturetalk_model.keras"},
+        {"file": "labels.npy", "bytes": 1248, "sha256": "7b6ef8800557a352eae47445dc9e4a3f1ac036130647354f98c040dcc5286083", "downloaded": true, "stored_as": "gesturetalk_labels.npy"},
+        {"file": "labels.csv", "bytes": 301, "note": "NOT the model output order; do not use for decoding"}
+      ],
+      "architecture": {
+        "type": "Keras Sequential LSTM",
+        "verified_from": "runtime load of the .keras archive (config.json + model.weights.h5) and conversion results",
+        "keras_version_saved": "3.3.3",
+        "params": 283292,
+        "layers": [
+          {"class": "InputLayer", "shape": [null, 20, 126]},
+          {"class": "LSTM", "units": 128, "return_sequences": true},
+          {"class": "BatchNormalization"},
+          {"class": "Dropout", "rate": 0.3},
+          {"class": "LSTM", "units": 128, "return_sequences": false},
+          {"class": "BatchNormalization"},
+          {"class": "Dropout", "rate": 0.3},
+          {"class": "Dense", "units": 128, "activation": "relu"},
+          {"class": "Dense", "units": 28, "activation": "softmax"}
+        ],
+        "training": {
+          "optimizer": "adam",
+          "loss": "categorical_crossentropy",
+          "epochs": 60,
+          "batch_size": 32,
+          "early_stopping": "monitor val_loss, patience 10, restore_best_weights",
+          "split": "train_test_split(test_size=0.2, stratify, random_state=42)",
+          "validation_data": "the same X_test used for early stopping and final reporting",
+          "reported_accuracy": 0.9548
+        }
+      },
+      "io_contract": {
+        "input": "(20, 126) = left hand 63 + right hand 63, no presence flags",
+        "normalization": "on the concatenated 42x3 array: subtract point[0] (left wrist), divide by ||point[12][:2]|| (left middle MCP)",
+        "normalization_caveat": "when the left hand is absent, point[0] and point[12] are zeros, so scale falls back to 1 and the right hand is left in raw normalized-image coordinates",
+        "output": "(28,) softmax",
+        "runtime_stabilization": "deque(20); mean of last 4 frame probabilities; majority vote over a 4-entry label queue; confidence threshold 0.40; hold 3 frames",
+        "labels_actual_order": ["BATHROOM","DONT","FOOD","HELLO","HELP","I","INDIAN","I_LOVE_YOU","MY","NAME_IS","NICE","NO","NO_SIGN","OKAY","PLEASE","SORRY","THANK_YOU","THIS_PLACE","TIME","TO_MEET","UNDERSTAND","WANT","WATER","WELCOME","WHAT","WHERE","YES","YOU"]
+      },
+      "dataset": {
+        "name": "GestureTalk self-collected dataset",
+        "released": false,
+        "sequences": "~940",
+        "classes": 28,
+        "signers": "not documented",
+        "split": "random 80/20 stratified, not signer-independent",
+        "provenance_status": "unverifiable; no dataset, no participant details, no consent or collection protocol documentation"
+      },
+      "conversion": {
+        "tflite_attempted": true,
+        "result": "success_with_workarounds",
+        "workarounds": [
+          "Patch 2 occurrences of class_name OrthogonalInitializer -> Orthogonal in the .keras config.json because Keras 3.16 cannot deserialize the 3.3.3 alias.",
+          "Default TFLiteConverter.from_keras_model fails on TensorListReserve (dynamic-batch LSTM); convert from a tf.function with a static input signature [1,20,126]."
+        ],
+        "float32": {
+          "bytes": 1158432,
+          "input": {"shape": [1, 20, 126], "dtype": "float32"},
+          "output": {"shape": [1, 28], "dtype": "float32"},
+          "ops": ["ADD", "FULLY_CONNECTED", "MUL", "RESHAPE", "SOFTMAX", "STRIDED_SLICE", "WHILE"],
+          "max_abs_diff_vs_keras": 3.5762786865234375e-07,
+          "top1_agreement": "5/5",
+          "fixtures": "zeros, uniform[-1,1], normal(0,1), static two hands, moving hand"
+        },
+        "float16": {
+          "bytes": 590616,
+          "max_abs_diff_vs_keras": 9.3042850494384766e-05,
+          "top1_agreement": "5/5"
+        },
+        "fixed_length_probe": {
+          "20_frames": "accepted",
+          "16_frames": "rejected (XNNPack delegate failed to reshape)",
+          "25_frames": "rejected (XNNPack delegate failed to reshape)"
+        },
+        "sha256_float32": "fa88f031b0508a6f14764685bd77f6dd9f081ffef80ad4910d76893e0c87cd73",
+        "sha256_float16": "45a3927bd42dfdabaf972935643d01fbc3e4f7810d54e9f04671bc8037704724",
+        "caveat": "Parity was measured on synthetic fixtures only. No real ISL clips were available, so this proves conversion fidelity, not recognition accuracy."
+      },
+      "fit_for_signbridge": {
+        "alphabet": "none",
+        "words": "nineteen_class_overlap",
+        "overlapping_labels": ["HELLO","HELP","YES","NO","THANK_YOU","PLEASE","SORRY","WELCOME","WATER","FOOD","TIME","WHERE","WHAT","UNDERSTAND","WANT","MY","NAME_IS","I","YOU"],
+        "missing_from_candidate": ["GOOD"],
+        "extra_candidate_labels": ["BATHROOM","DONT","INDIAN","I_LOVE_YOU","NICE","NO_SIGN","OKAY","THIS_PLACE","TO_MEET"],
+        "compatible_input": false,
+        "requires_app_changes": true,
+        "blockers": ["no license", "20 frames vs 16", "126 features vs 128", "different normalization", "private unverifiable dataset"]
+      }
+    }
+  ],
+  "vocabulary_overlap": {
+    "A": {"alphabet": "a-z via CTC", "words": [], "alphabet_coverage": "full_but_continuous", "word_coverage": 0},
+    "B": {"alphabet": [], "words": ["THANK_YOU"], "alphabet_coverage": "none", "word_coverage": 1},
+    "C": {"alphabet": [], "words": ["HELLO","GOOD","I","TIME"], "alphabet_coverage": "none", "word_coverage": 4},
+    "D": {"alphabet": [], "words": ["HELLO","HELP","YES","NO","THANK_YOU","PLEASE","SORRY","WELCOME","WATER","FOOD","TIME","WHERE","WHAT","UNDERSTAND","WANT","MY","NAME_IS","I","YOU"], "alphabet_coverage": "none", "word_coverage": 19}
+  },
+  "rankings": {
+    "alphabet_recognition": [
+      {"rank": 1, "option": "Train alphabet in-house", "reason": "No pretrained candidate provides isolated A-Z on SignBridge's 16x128 landmark contract. Existing pipeline already supports 26 classes.", "blocked": false},
+      {"rank": 2, "candidate": "A", "reason": "Only true a-z model, but continuous CTC on 224x224 signer-cropped RGB video and a non-commercial license.", "blocked": true},
+      {"rank": 3, "candidate": "B (isl_static_model.h5)", "reason": "35-class static MLP, 42 input features, Dense-only graph (TFLite conversion untested), but the label mapping is undocumented and 42 != 2048.", "blocked": true},
+      {"rank": 4, "candidate": "C", "reason": "No alphabet classes.", "blocked": true},
+      {"rank": 5, "candidate": "D", "reason": "No alphabet classes.", "blocked": true}
+    ],
+    "word_recognition": [
+      {"rank": 1, "candidate": "D", "reason": "19/20 SignBridge words already present, smallest model, only candidate with a verified Keras->TFLite conversion and 1.16 MB float32 output. Blocked on license, 20-frame length, 126-vs-128 features, and a joint normalization scheme that cannot be reproduced from SignBridge's already-normalized tensor.", "blocked": true},
+      {"rank": 2, "candidate": "C", "reason": "4/20 words, tiny CPU models, single-frame features. No temporal modeling and no license.", "blocked": true},
+      {"rank": 3, "candidate": "B", "reason": "1/20 words, MIT declared, but the model source is missing so it cannot be exported or fine-tuned.", "blocked": true},
+      {"rank": 4, "candidate": "A", "reason": "No ISL word classes, non-commercial, RGB video.", "blocked": true}
+    ],
+    "overall_recommendation": "Do not integrate any of the four models now. Candidate D is the only one worth pursuing after a written license grant. Regardless of candidate, SignBridge's alphabet model has no pretrained shortcut and should be trained in-house on its own 16x128 features."
+  },
+  "fine_tuning": {
+    "A": {
+      "framework": "PyTorch",
+      "weights": "full checkpoints available",
+      "task_gap": "CTC fingerspelling on RGB video -> isolated 26-class letters on landmarks",
+      "data_needed": "signer-cropped RGB clips, far outside the current pipeline",
+      "license_gate": "non-commercial",
+      "feasibility": "not_recommended"
+    },
+    "B": {
+      "framework": "PyTorch",
+      "weights": "checkpoints available",
+      "task_gap": "8-class dual-stream video model -> 20-class landmark model",
+      "data_needed": "video + 154-d pose",
+      "license_gate": "MIT declared",
+      "feasibility": "blocked_missing_model_code"
+    },
+    "C": {
+      "framework": "scikit-learn",
+      "weights": "joblib bundles with scaler and label encoder",
+      "task_gap": "126-d single frame -> 16x128 temporal tensor",
+      "data_needed": "SignBridge feature frames",
+      "license_gate": "unresolved",
+      "feasibility": "possible_after_license"
+    },
+    "D": {
+      "framework": "Keras 3",
+      "weights": "283k-param LSTM, first layer expects 126 input features",
+      "task_gap": "20 frames / 126 features / joint normalization -> 16 frames / 128 features / per-hand normalization",
+      "data_needed": "SignBridge captures (currently none committed)",
+      "license_gate": "unresolved",
+      "feasibility": "best_effort_after_license_but_retraining_likely_needed"
+    }
+  },
+  "integration_analysis": {
+    "direct_drop_in_possible": false,
+    "reasons": [
+      "SignBridge validates a 2-D float32 input of width 2048 at runtime.",
+      "Every candidate expects a different shape/feature set (128x128 video, 224x224 video, 126-d single frame, 20x126 sequence).",
+      "Changing the input contract requires edits to the classifier, metadata, and feature extractor, which are out of scope for this audit."
+    ],
+    "adapter_option": {
+      "idea": "Wrap a candidate in a TFLite graph with a [1,2048] input that reshapes to 16x128, drops the two presence flags to get 126 features, resamples 16 -> 20 frames, then runs the candidate model.",
+      "fatal_flaw": "Candidate D's normalization is computed on raw landmarks across both hands, while SignBridge only exposes per-hand normalized features. The transform is not invertible, so the adapter feeds a different feature distribution than the model was trained on. Accuracy cannot be assumed.",
+      "verdict": "Technically buildable, scientifically unsound without re-evaluation on real SignBridge data."
+    }
+  },
+  "next_steps": [
+    "1. Freeze integration: ship no pretrained model in this iteration.",
+    "2. Contact sharonmary15 (GestureTalk) for explicit commercial licensing terms; keep the written answer with the repo.",
+    "3. If D is licensed: retrain a 16x128-compatible variant on SignBridge's own captures rather than wiring an adapter, because the normalization schemes do not compose.",
+    "4. Train the 26-class alphabet in-house with the existing ml/gesture_pipeline; no audited pretrained option exists.",
+    "5. Only after real captures exist, benchmark on-device latency and accuracy; all performance claims here are desktop-side estimates."
+  ],
+  "files": {
+    "created": [
+      "ml/research/HUGGING_FACE_MODEL_EVALUATION.md",
+      "ml/research/model_comparison.json",
+      "ml/research/experiments/convert_gesturetalk_tflite.py",
+      "ml/research/experiments/results_gesturetalk_tflite.json"
+    ],
+    "app_code_changed": []
+  },
+  "unknowns": [
+    "Commercial license status of Candidate D (GestureTalk) - no license file, no license field, no README statement.",
+    "Commercial license status of Candidate C (VSRS) - no license field or file on Hugging Face; GitHub repo unavailable.",
+    "Whether Candidate B's GitHub repository still exists privately or was removed; without it the model cannot be instantiated or exported.",
+    "Whether Candidate D's reported 95.48% is a validation or test number (train script uses the test split as validation_data, so it is optimistic either way).",
+    "Composition of Candidate D's dataset: signers, sessions, lighting, camera, consent.",
+    "Real accuracy of any candidate on SignBridge's 16x128 feature distribution - no SignBridge training/eval data exists in the repo.",
+    "On-device latency and memory for the converted Candidate D model - no Android device was available; the figures here are file sizes and desktop measurements only.",
+    "Meaning of Candidate B's undocumented 35-class static model - no label file was shipped.",
+    "Candidate A's lack of a LICENSE file: the license is asserted only in the model and dataset card metadata."
+  ]
+}

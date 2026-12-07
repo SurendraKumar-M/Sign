@@ -1,6 +1,15 @@
 export type DatasetType = 'alphabet' | 'words';
 export type ValidationStatus = 'valid' | 'rejected';
 
+export type RecordingState =
+  | 'initializing'
+  | 'waiting'
+  | 'recording'
+  | 'complete'
+  | 'invalid'
+  | 'saved'
+  | 'failed';
+
 export interface DatasetSigner {
   id: string;
   displayName: string | null;

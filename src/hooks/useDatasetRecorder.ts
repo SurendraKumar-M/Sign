@@ -11,6 +11,7 @@ import type {
   DatasetFrame,
   DatasetSample,
   DatasetType,
+  RecordingState,
   ValidationMetadata,
 } from '@/services/dataset/types';
 
@@ -21,85 +22,101 @@ function generateId(prefix: string): string {
   return `${prefix}_${randomUUID()}`;
 }
 
-export default function useDatasetRecorder(
-  datasetType: DatasetType,
-  label: string,
-) {
+export default function useDatasetRecorder(datasetType: DatasetType, label: string) {
   const framesRef = useRef<DatasetFrame[]>([]);
   const firstTimestampRef = useRef<number | null>(null);
   const lastTimestampRef = useRef<number | null>(null);
   const captureLimitReachedRef = useRef(false);
   const activeRef = useRef(false);
   const sessionIdRef = useRef<string | null>(null);
-  const [isRecording, setIsRecording] = useState(false);
+  const pendingRef = useRef<{
+    signerId: string;
+    frames: DatasetFrame[];
+    validation: ValidationMetadata;
+  } | null>(null);
+  const [state, setState] = useState<RecordingState>('initializing');
   const [frameCount, setFrameCount] = useState(0);
   const [validation, setValidation] = useState<ValidationMetadata | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [hasPendingSample, setHasPendingSample] = useState(false);
 
-  const cancel = useCallback(() => {
+  const resetCapture = useCallback(() => {
     activeRef.current = false;
     framesRef.current = [];
+    pendingRef.current = null;
     firstTimestampRef.current = null;
     lastTimestampRef.current = null;
     captureLimitReachedRef.current = false;
-    setIsRecording(false);
-    setFrameCount(0);
+    setHasPendingSample(false);
   }, []);
 
+  const cancel = useCallback(() => {
+    resetCapture();
+    setFrameCount(0);
+    setValidation(null);
+    setError(null);
+    setState('waiting');
+  }, [resetCapture]);
+
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') cancel();
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') cancel();
     });
     return () => subscription.remove();
   }, [cancel]);
 
-  useFocusEffect(
-    useCallback(() => () => cancel(), [cancel]),
-  );
+  useFocusEffect(useCallback(() => () => cancel(), [cancel]));
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setState((current) => (current === 'initializing' ? 'waiting' : current));
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   const start = useCallback((signerId: string) => {
     if (Platform.OS === 'web') {
       setError('Dataset collection requires the Android or iOS development build.');
+      setState('failed');
       return false;
     }
-    if (activeRef.current) return false;
+    if (activeRef.current || pendingRef.current) return false;
+    if (!sessionIdRef.current) {
+      setError('Start a dataset session before recording.');
+      setState('failed');
+      return false;
+    }
     if (!label.trim() || !signerId.trim()) {
       setError('Select a label and signer before recording.');
+      setState('failed');
       return false;
     }
     activeRef.current = true;
     framesRef.current = [];
     firstTimestampRef.current = null;
-    sessionIdRef.current ??= generateId('session');
+    lastTimestampRef.current = null;
+    captureLimitReachedRef.current = false;
     setError(null);
-    setSaved(false);
     setValidation(null);
     setFrameCount(0);
-    setIsRecording(true);
+    setHasPendingSample(false);
+    setState('recording');
     return true;
   }, [label]);
 
-  const setSessionId = useCallback((sessionId: string) => {
+  const setSessionId = useCallback((sessionId: string | null) => {
     sessionIdRef.current = sessionId;
+    if (sessionId) {
+      setState((current) => (current === 'initializing' ? 'waiting' : current));
+    }
   }, []);
 
   const capture = useCallback((detection: HandDetectionResult) => {
-    if (
-      !activeRef.current ||
-      captureLimitReachedRef.current ||
-      detection.timestampMs === null
-    ) return;
+    if (!activeRef.current || captureLimitReachedRef.current || detection.timestampMs === null) return;
 
-    if (firstTimestampRef.current === null) {
-      firstTimestampRef.current = detection.timestampMs;
-    }
-    if (
-      lastTimestampRef.current !== null &&
-      detection.timestampMs <= lastTimestampRef.current
-    ) return;
-    const relativeTimestamp =
-      detection.timestampMs - firstTimestampRef.current;
+    if (firstTimestampRef.current === null) firstTimestampRef.current = detection.timestampMs;
+    if (lastTimestampRef.current !== null && detection.timestampMs <= lastTimestampRef.current) return;
+    const relativeTimestamp = detection.timestampMs - firstTimestampRef.current;
     if (relativeTimestamp > MAX_DURATION_MS) {
       captureLimitReachedRef.current = true;
       setError('The recording reached the 15-second limit.');
@@ -137,71 +154,85 @@ export default function useDatasetRecorder(
         cameraFacing: detection.cameraFacing ?? 'back',
       },
     });
-    if (framesRef.current.length % 5 === 0) {
-      setFrameCount(framesRef.current.length);
-    }
+    if (framesRef.current.length % 5 === 0) setFrameCount(framesRef.current.length);
   }, []);
 
   const stop = useCallback(async (signerId: string) => {
     if (!activeRef.current) return null;
     activeRef.current = false;
-    setIsRecording(false);
-
     const frames = [...framesRef.current];
     setFrameCount(frames.length);
-    const result = validateDatasetSequence(datasetType, frames);
+    const result = validateDatasetSequence(datasetType, frames, { label });
     setValidation(result);
     if (!result.valid) {
-      setError(
-        `Sample rejected: ${result.rejectionReasons.join(' ')}`,
-      );
+      setError(`Sample invalid: ${result.rejectionReasons.join(' ')}`);
+      setState('invalid');
+    } else {
+      setError(null);
+      setState('complete');
     }
-    if (sessionIdRef.current === null) {
-      setError('No dataset session is available.');
+    pendingRef.current = { signerId, frames, validation: result };
+    setHasPendingSample(true);
+    return { frameCount: frames.length, validation: result };
+  }, [datasetType, label]);
+
+  const savePending = useCallback(async () => {
+    const pending = pendingRef.current;
+    if (!pending || sessionIdRef.current === null) {
+      setError('No pending sample to save.');
+      setState('failed');
       return null;
     }
-
+    if (!pending.validation.valid) {
+      setError('Invalid samples cannot be saved. Discard this recording and try again.');
+      setState('invalid');
+      return null;
+    }
     const now = Date.now();
     const sample: DatasetSample = {
       id: generateId('sample'),
       sessionId: sessionIdRef.current,
-      signerId,
+      signerId: pending.signerId,
       datasetType,
       label,
-      frameCount: frames.length,
-      durationMs: result.durationMs,
+      frameCount: pending.frames.length,
+      durationMs: pending.validation.durationMs,
       storagePath: null,
-      validationStatus: result.valid ? 'valid' : 'rejected',
-      validationMetadata: result,
+      validationStatus: pending.validation.valid ? 'valid' : 'rejected',
+      validationMetadata: pending.validation,
       createdAt: now,
     };
     try {
-      await sqliteDatasetRepository.saveSample(sample, frames);
-      setSaved(true);
+      await sqliteDatasetRepository.saveSample(sample, pending.frames);
+      pendingRef.current = null;
+      framesRef.current = [];
+      setHasPendingSample(false);
+      setState('saved');
       setError(null);
       return sample;
     } catch (caughtError) {
       setError(caughtError instanceof Error ? caughtError.message : 'Failed to save sample.');
+      setState('failed');
       return null;
     }
   }, [datasetType, label]);
 
   const discard = useCallback(() => {
     cancel();
-    setValidation(null);
-    setSaved(false);
   }, [cancel]);
 
   return {
-    isRecording,
+    state,
+    isRecording: state === 'recording',
     frameCount,
     validation,
     error,
-    saved,
+    hasPendingSample,
     setSessionId,
     start,
     capture,
     stop,
+    savePending,
     cancel,
     discard,
   };

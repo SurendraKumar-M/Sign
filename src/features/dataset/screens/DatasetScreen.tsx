@@ -35,9 +35,7 @@ export default function DatasetScreen() {
   const [displayName, setDisplayName] = useState('');
   const [consent, setConsent] = useState(false);
   const [counts, setCounts] = useState<DatasetCounts | null>(null);
-  const [labelCounts, setLabelCounts] = useState<
-    { label: string; count: number; signerCount: number }[]
-  >([]);
+  const [labelCounts, setLabelCounts] = useState<{ label: string; count: number; signerCount: number }[]>([]);
   const [sessions, setSessions] = useState<DatasetSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -64,14 +62,12 @@ export default function DatasetScreen() {
   }, [datasetType]);
 
   useEffect(() => {
-    const refreshPage = async () => {
-      try {
-        await refresh();
-      } catch (caughtError) {
+    const timer = setTimeout(() => {
+      void refresh().catch((caughtError: unknown) => {
         setStatus(caughtError instanceof Error ? caughtError.message : 'Dataset dashboard could not load.');
-      }
-    };
-    void refreshPage();
+      });
+    }, 0);
+    return () => clearTimeout(timer);
   }, [refresh]);
 
   const closeSession = useCallback(async () => {
@@ -83,15 +79,13 @@ export default function DatasetScreen() {
       await sqliteDatasetRepository.completeSession(sessionId, Date.now(), null);
       activeSessionRef.current = null;
       setActiveSessionId(null);
+      recorder.setSessionId(null);
       setStatus('Session closed. Any unfinished recording was discarded.');
       await refresh();
     } catch (caughtError) {
-      Alert.alert(
-        'Could not close session',
-        caughtError instanceof Error ? caughtError.message : 'Session cleanup failed.',
-      );
+      Alert.alert('Could not close session', caughtError instanceof Error ? caughtError.message : 'Session cleanup failed.');
     }
-  }, [cancelRecording, refresh, stopCamera]);
+  }, [cancelRecording, recorder, refresh, stopCamera]);
 
   useFocusEffect(
     useCallback(() => () => {
@@ -107,18 +101,12 @@ export default function DatasetScreen() {
             }
           })
           .catch((caughtError: unknown) => {
-            Alert.alert(
-              'Could not close dataset session',
-              caughtError instanceof Error ? caughtError.message : 'Session cleanup failed.',
-            );
+            Alert.alert('Could not close dataset session', caughtError instanceof Error ? caughtError.message : 'Session cleanup failed.');
           });
       }
     }, [cancelRecording, stopCamera]),
   );
-  const labels =
-    datasetType === 'alphabet'
-      ? [...ALPHABET_LABELS]
-      : [...WORD_LABELS];
+  const labels = datasetType === 'alphabet' ? [...ALPHABET_LABELS] : [...WORD_LABELS];
 
   const createSigner = useCallback(async () => {
     const now = Date.now();
@@ -154,13 +142,13 @@ export default function DatasetScreen() {
       setStatus('Select or create a consenting signer first.');
       return;
     }
-    if (!camera.permission?.granted) {
-      await camera.requestPermission();
+    const signer = signers.find((item) => item.id === signerId);
+    if (!signer?.consentGiven || signer.consentTimestamp === null) {
+      setStatus('Explicit consent is required before starting a recording session.');
       return;
     }
-    const signer = signers.find((item) => item.id === signerId);
-    if (!signer?.consentGiven) {
-      setStatus('The selected signer has not given consent.');
+    if (!camera.permission?.granted) {
+      await camera.requestPermission();
       return;
     }
     const session: DatasetSession = {
@@ -179,7 +167,7 @@ export default function DatasetScreen() {
       setActiveSessionId(session.id);
       camera.startCamera();
       await refresh();
-      setStatus('Recording session started.');
+      setStatus('Recording session started. No camera frames are saved.');
     } catch (caughtError) {
       setStatus(caughtError instanceof Error ? caughtError.message : 'Session creation failed.');
     }
@@ -188,22 +176,30 @@ export default function DatasetScreen() {
   const toggleRecording = useCallback(async () => {
     if (recorder.isRecording) {
       await recorder.stop(signerId);
-      await refresh();
-    } else {
-      recorder.start(signerId);
+      setStatus('Recording captured. Review the validation summary, then save or discard.');
+      return;
     }
-  }, [recorder, refresh, signerId]);
+    if (recorder.hasPendingSample) {
+      setStatus('Save or discard the pending sample before recording again.');
+      return;
+    }
+    recorder.start(signerId);
+  }, [recorder, signerId]);
+
+  const savePending = useCallback(async () => {
+    const savedSample = await recorder.savePending();
+    if (savedSample) {
+      setStatus(`Saved ${savedSample.label} (${savedSample.validationStatus}).`);
+      await refresh();
+    }
+  }, [recorder, refresh]);
 
   const runExport = useCallback(async (options: DatasetExportOptions) => {
     setExporting(true);
-    setStatus('Preparing dataset export…');
+    setStatus('Preparing dataset export...');
     try {
-      await exportDataset(
-        sqliteDatasetRepository,
-        options,
-        ({ completed, total }) =>
-          setStatus(`Preparing export: ${completed}/${total} samples.`),
-      );
+      await exportDataset(sqliteDatasetRepository, options, ({ completed, total }) =>
+        setStatus(`Preparing export: ${completed}/${total} samples.`));
       setStatus('Dataset export shared.');
     } catch (caughtError) {
       setStatus(caughtError instanceof Error ? caughtError.message : 'Dataset export failed.');
@@ -226,14 +222,14 @@ export default function DatasetScreen() {
               key={type}
               accessibilityRole="button"
               accessibilityState={{ selected: datasetType === type }}
-              disabled={activeSessionId !== null || recorder.isRecording}
+              disabled={activeSessionId !== null || recorder.isRecording || recorder.hasPendingSample}
               onPress={() => {
                 setDatasetType(type);
                 setLabel(type === 'alphabet' ? ALPHABET_LABELS[0] : WORD_LABELS[0]);
               }}
               style={[styles.choice, datasetType === type && styles.choiceSelected]}
             >
-              <Text style={styles.choiceText}>{type === 'alphabet' ? 'Alphabet A-Z' : 'Word vocabulary'}</Text>
+              <Text style={styles.choiceText}>{type === 'alphabet' ? 'Alphabet A-Z' : 'Word / idle'}</Text>
             </Pressable>
           ))}
         </View>
@@ -244,7 +240,7 @@ export default function DatasetScreen() {
               key={item}
               accessibilityRole="button"
               accessibilityState={{ selected: label === item }}
-              disabled={activeSessionId !== null || recorder.isRecording}
+              disabled={activeSessionId !== null || recorder.isRecording || recorder.hasPendingSample}
               onPress={() => setLabel(item)}
               style={[styles.choice, label === item && styles.choiceSelected]}
             >
@@ -258,90 +254,45 @@ export default function DatasetScreen() {
         <Text style={styles.sectionTitle}>SIGNER AND CONSENT</Text>
         {signers.map((signer) => {
           const hasActiveSession = sessions.some(
-            (session) =>
-              session.signerId === signer.id &&
-              session.completedAt === null &&
-              session.id === activeSessionId,
+            (session) => session.signerId === signer.id && session.completedAt === null && session.id === activeSessionId,
           );
           return (
-            <View
-              key={signer.id}
-              style={[styles.signer, signerId === signer.id && styles.choiceSelected]}
-            >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: signerId === signer.id }}
-              disabled={activeSessionId !== null}
-              onPress={() => setSignerId(signer.id)}
-            >
-              <Text style={styles.choiceText}>{signer.displayName ?? signer.id}</Text>
-              <Text style={styles.detail}>{signer.id}</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              disabled={hasActiveSession}
-              onPress={() => Alert.alert(
-                'Delete signer and collected data?',
-                'All sessions and samples for this signer will be deleted from this device.',
-                [
+            <View key={signer.id} style={[styles.signer, signerId === signer.id && styles.choiceSelected]}>
+              <Pressable accessibilityRole="button" accessibilityState={{ selected: signerId === signer.id }} disabled={activeSessionId !== null} onPress={() => setSignerId(signer.id)}>
+                <Text style={styles.choiceText}>{signer.displayName ?? signer.id}</Text>
+                <Text style={styles.detail}>{signer.id}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={hasActiveSession}
+                onPress={() => Alert.alert('Delete signer and collected data?', 'All sessions and samples for this signer will be deleted from this device.', [
                   { text: 'Cancel', style: 'cancel' },
                   {
-                    text: 'Delete',
-                    style: 'destructive',
-                    onPress: () => {
-                      const incompleteSessions = sessions.filter(
-                        (session) =>
-                          session.signerId === signer.id &&
-                          session.completedAt === null,
-                      );
+                    text: 'Delete', style: 'destructive', onPress: () => {
+                      const incompleteSessions = sessions.filter((session) => session.signerId === signer.id && session.completedAt === null);
                       void (async () => {
                         for (const session of incompleteSessions) {
-                          await sqliteDatasetRepository.completeSession(
-                            session.id,
-                            Date.now(),
-                            'Interrupted session cleanup',
-                          );
+                          await sqliteDatasetRepository.completeSession(session.id, Date.now(), 'Interrupted session cleanup');
                         }
                         await sqliteDatasetRepository.deleteSigner(signer.id);
                         if (signerId === signer.id) setSignerId('');
                         setStatus('Signer, sessions, and samples deleted.');
                         await refresh();
-                      })()
-                        .catch((caughtError: unknown) => Alert.alert(
-                          'Could not delete signer',
-                          caughtError instanceof Error ? caughtError.message : 'Deletion failed.',
-                        ));
+                      })().catch((caughtError: unknown) => Alert.alert('Could not delete signer', caughtError instanceof Error ? caughtError.message : 'Deletion failed.'));
                     },
                   },
-                ],
-              )}
-              style={styles.deleteAction}
-            >
-              <Text style={styles.deleteText}>
-                {hasActiveSession ? 'Active' : 'Delete signer'}
-              </Text>
-            </Pressable>
-          </View>
+                ])}
+                style={styles.deleteAction}
+              >
+                <Text style={styles.deleteText}>{hasActiveSession ? 'Active' : 'Delete signer'}</Text>
+              </Pressable>
+            </View>
           );
         })}
-        <TextInput
-          accessibilityLabel="Optional pseudonym"
-          onChangeText={setDisplayName}
-          placeholder="Optional pseudonym"
-          placeholderTextColor={theme.colors.textSecondary}
-          style={styles.input}
-          value={displayName}
-        />
-        <Pressable
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: consent }}
-          onPress={() => setConsent((value) => !value)}
-          style={styles.consentRow}
-        >
+        <TextInput accessibilityLabel="Optional pseudonym" onChangeText={setDisplayName} placeholder="Optional pseudonym" placeholderTextColor={theme.colors.textSecondary} style={styles.input} value={displayName} />
+        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: consent }} onPress={() => setConsent((value) => !value)} style={styles.consentRow}>
           <View style={[styles.checkbox, consent && styles.checkboxChecked]} />
-          <Text style={styles.detail}>
-            I consent to storing local landmark data for this signer. The data may be exported or deleted. Exported data is not anonymous.
-          </Text>
+          <Text style={styles.detail}>I consent to storing local landmark data for this signer. The data stays on this device until exported or deleted. Exported data is not anonymous.</Text>
         </Pressable>
         <AppButton label="Create consenting signer" onPress={() => void createSigner()} variant="secondary" />
       </AppCard>
@@ -358,67 +309,31 @@ export default function DatasetScreen() {
             <StatusBadge label={`REJECTED ${counts.rejectedSamples}`} tone="danger" />
           </View>
           {labelCounts.map((item) => (
-            <Text key={item.label} style={styles.detail}>
-              {item.label}: {item.count} samples / {item.signerCount} signers
-            </Text>
+            <Text key={item.label} style={styles.detail}>{item.label}: {item.count} samples / {item.signerCount} signers</Text>
           ))}
         </AppCard>
       ) : null}
 
       <AppCard style={styles.card}>
         <Text style={styles.sectionTitle}>SESSION MANAGEMENT</Text>
-        {sessions.length === 0 ? (
-          <Text style={styles.detail}>No collection sessions yet.</Text>
-        ) : sessions.map((session) => {
+        {sessions.length === 0 ? <Text style={styles.detail}>No collection sessions yet.</Text> : sessions.map((session) => {
           const isCurrentSession = session.id === activeSessionId;
           return (
             <View key={session.id} style={styles.sessionRow}>
               <View style={styles.sessionCopy}>
                 <Text style={styles.choiceText}>{session.datasetType} · {session.id}</Text>
-                <Text style={styles.detail}>
-                  {new Date(session.startedAt).toLocaleString()} · {
-                    isCurrentSession
-                      ? 'Active'
-                      : session.completedAt === null
-                        ? 'Interrupted'
-                        : 'Completed'
-                  }
-                </Text>
+                <Text style={styles.detail}>{new Date(session.startedAt).toLocaleString()} · {isCurrentSession ? 'Active' : session.completedAt === null ? 'Interrupted' : 'Completed'}</Text>
               </View>
               <Pressable
                 accessibilityRole="button"
                 disabled={isCurrentSession}
-                onPress={() => Alert.alert(
-                  'Delete session and samples?',
-                  'All samples in this session will be permanently deleted.',
-                  [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'Delete',
-                      style: 'destructive',
-                      onPress: () => {
-                        const completeFirst =
-                          session.completedAt === null
-                            ? sqliteDatasetRepository.completeSession(
-                                session.id,
-                                Date.now(),
-                                'Interrupted session cleanup',
-                              )
-                            : Promise.resolve();
-                        void completeFirst
-                          .then(() => sqliteDatasetRepository.deleteSession(session.id))
-                          .then(async () => {
-                            setStatus('Session and its samples deleted.');
-                            await refresh();
-                          })
-                          .catch((caughtError: unknown) => Alert.alert(
-                            'Could not delete session',
-                            caughtError instanceof Error ? caughtError.message : 'Deletion failed.',
-                          ));
-                      },
-                    },
-                  ],
-                )}
+                onPress={() => Alert.alert('Delete session and samples?', 'All samples in this session will be permanently deleted.', [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Delete', style: 'destructive', onPress: () => {
+                    const completeFirst = session.completedAt === null ? sqliteDatasetRepository.completeSession(session.id, Date.now(), 'Interrupted session cleanup') : Promise.resolve();
+                    void completeFirst.then(() => sqliteDatasetRepository.deleteSession(session.id)).then(async () => { setStatus('Session and its samples deleted.'); await refresh(); }).catch((caughtError: unknown) => Alert.alert('Could not delete session', caughtError instanceof Error ? caughtError.message : 'Deletion failed.'));
+                  } },
+                ])}
                 style={[styles.deleteAction, isCurrentSession && styles.disabled]}
               >
                 <Text style={styles.deleteText}>{isCurrentSession ? 'Active' : 'Delete'}</Text>
@@ -427,11 +342,7 @@ export default function DatasetScreen() {
           );
         })}
       </AppCard>
-      <AppButton
-        label="Browse and manage samples"
-        onPress={() => router.navigate('/dataset/samples' as never)}
-        variant="secondary"
-      />
+      <AppButton label="Browse and manage samples" onPress={() => router.navigate('/dataset/samples' as never)} variant="secondary" />
 
       {isNativeHandLandmarkerAvailable ? (
         <AppCard style={styles.card}>
@@ -447,9 +358,7 @@ export default function DatasetScreen() {
               onCameraReady={() => camera.onCameraReady()}
               onError={(event) => {
                 if (event.nativeEvent.source === 'camera') {
-                  camera.onCameraMountError({
-                    message: event.nativeEvent.message,
-                  });
+                  camera.onCameraMountError({ message: event.nativeEvent.message });
                 } else {
                   handLandmarker.onError(event);
                   recorder.cancel();
@@ -458,34 +367,28 @@ export default function DatasetScreen() {
               }}
             />
           ) : (
-            <StatePanel
-              kind="empty"
-              title="Camera is off"
-              description="Start a session after selecting a consented signer."
-            />
+            <StatePanel kind="empty" title="Camera is off" description="Start a session after selecting a consented signer." />
           )}
-          <AppButton
-            label={activeSessionId ? 'End session and stop camera' : 'Start camera session'}
-            onPress={() => {
-              if (activeSessionId) void closeSession();
-              else void startSession();
-            }}
-          />
+          <AppButton label={activeSessionId ? 'End session and stop camera' : 'Start camera session'} onPress={() => { if (activeSessionId) void closeSession(); else void startSession(); }} />
           {camera.isCameraActive ? (
-            <AppButton
-              label={recorder.isRecording ? `Stop recording (${recorder.frameCount} frames)` : 'Start recording'}
-              onPress={() => void toggleRecording()}
-              disabled={!camera.isCameraReady}
-              variant="secondary"
-            />
+            <AppButton label={recorder.isRecording ? `Stop recording (${recorder.frameCount} frames)` : 'Start recording'} onPress={() => void toggleRecording()} disabled={!camera.isCameraReady || (!recorder.isRecording && recorder.hasPendingSample)} variant="secondary" />
           ) : null}
-          {activeSessionId ? (
-            <Text style={styles.detail}>Active session: {activeSessionId}</Text>
-          ) : null}
+          {activeSessionId ? <Text style={styles.detail}>Active session: {activeSessionId}</Text> : null}
+          <Text style={styles.detail}>State: {recorder.state}. Frames captured: {recorder.frameCount}.</Text>
           {recorder.validation ? (
-            <Text style={styles.detail}>
-              {recorder.validation.valid ? 'Valid sample' : 'Invalid sample'}: {recorder.validation.rejectionReasons.join(' ') || 'No rejection reasons'}
-            </Text>
+            <View style={styles.previewPanel}>
+              <StatusBadge label={recorder.validation.valid ? 'PREVIEW VALID' : 'PREVIEW INVALID'} tone={recorder.validation.valid ? 'success' : 'danger'} />
+              <Text style={styles.detail}>Duration: {(recorder.validation.durationMs / 1000).toFixed(2)} s · Valid frames: {recorder.validation.validFrameCount} · Missing-hand frames: {recorder.validation.missingHandFrameCount}</Text>
+              {recorder.validation.rejectionReasons.length > 0 ? <Text style={styles.error}>{recorder.validation.rejectionReasons.join(' ')}</Text> : <Text style={styles.detail}>Preview looks acceptable. Save to store it locally, or discard to remove it.</Text>}
+              {recorder.hasPendingSample ? (
+                <View style={styles.controls}>
+                  {recorder.validation.valid ? (
+                    <AppButton label="Save sample" onPress={() => void savePending()} variant="secondary" />
+                  ) : null}
+                  <AppButton label="Discard" onPress={() => { recorder.discard(); setStatus('Pending sample discarded.'); }} variant="secondary" />
+                </View>
+              ) : null}
+            </View>
           ) : null}
         </AppCard>
       ) : (
@@ -494,25 +397,10 @@ export default function DatasetScreen() {
 
       {status ? <Text accessibilityLiveRegion="polite" style={styles.detail}>{status}</Text> : null}
       {recorder.error ? <Text style={styles.error}>{recorder.error}</Text> : null}
-      {recorder.saved ? <StatusBadge label="SAVED LOCALLY" tone="success" /> : null}
-      <AppButton
-        label={exporting ? 'Preparing export…' : `Export all ${datasetType}`}
-        onPress={() => void runExport({ datasetType })}
-        disabled={exporting}
-        variant="secondary"
-      />
-      <AppButton
-        label={`Export ${datasetType} label ${label}`}
-        onPress={() => void runExport({ datasetType, label })}
-        disabled={exporting}
-        variant="secondary"
-      />
-      <AppButton
-        label="Export entire dataset"
-        onPress={() => void runExport({})}
-        disabled={exporting}
-        variant="secondary"
-      />
+      {recorder.state === 'saved' ? <StatusBadge label="SAVED LOCALLY" tone="success" /> : null}
+      <AppButton label={exporting ? 'Preparing export...' : `Export all ${datasetType}`} onPress={() => void runExport({ datasetType })} disabled={exporting} variant="secondary" />
+      <AppButton label={`Export ${datasetType} label ${label}`} onPress={() => void runExport({ datasetType, label })} disabled={exporting} variant="secondary" />
+      <AppButton label="Export entire dataset" onPress={() => void runExport({})} disabled={exporting} variant="secondary" />
     </AppScreen>
   );
 }
@@ -536,5 +424,6 @@ const styles = StyleSheet.create({
   checkbox: { borderColor: theme.colors.border, borderRadius: 4, borderWidth: 1, height: 20, marginTop: 2, width: 20 },
   checkboxChecked: { backgroundColor: theme.colors.secondary, borderColor: theme.colors.secondary },
   preview: { backgroundColor: theme.colors.surfaceRaised, borderRadius: theme.radius.large, height: 360, overflow: 'hidden', width: '100%' },
+  previewPanel: { gap: 8 },
   error: { color: theme.colors.danger, fontSize: 13, lineHeight: 19 },
 });
